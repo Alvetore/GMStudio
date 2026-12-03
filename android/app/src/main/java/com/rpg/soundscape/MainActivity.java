@@ -141,6 +141,15 @@ public class MainActivity extends AppCompatActivity {
                     // Let React mount and register its transfer event handler.
                     view.postDelayed(() -> notifyLibraryUpdated(tracks), 800);
                 }
+                if (pendingOpenLibrary) {
+                    view.postDelayed(() -> {
+                        if (webView != null && pendingOpenLibrary) {
+                            webView.evaluateJavascript(
+                                    "window.dispatchEvent(new Event('rpg-android-open-library'))", null);
+                            pendingOpenLibrary = false;
+                        }
+                    }, 900);
+                }
             }
         });
 
@@ -429,10 +438,19 @@ public class MainActivity extends AppCompatActivity {
         String text = "Треков: " + result.tracks
                 + "\nАудиофайлов: " + result.audioFiles
                 + "\nСцен: " + result.presets;
-        // Always show the local library, including when the transfer was
-        // started from a cold deep link and the WebView has no page yet.
-        pendingLibraryUpdate = result.tracks;
-        loadLocalLibrary();
+        boolean alreadyLocal = "local".equals(mode)
+                && webView != null
+                && server != null
+                && webView.getUrl() != null
+                && webView.getUrl().startsWith("http://127.0.0.1:" + server.getListeningPort());
+        if (alreadyLocal) {
+            // Avoid same-document #fragment navigation which may skip onPageFinished on WebView.
+            pendingLibraryUpdate = -1;
+            notifyLibraryUpdated(result.tracks);
+        } else {
+            pendingLibraryUpdate = result.tracks;
+            loadLocalLibrary();
+        }
         showDialog(new AlertDialog.Builder(this)
                 .setTitle("Библиотека перенесена")
                 .setMessage(text)
@@ -443,6 +461,12 @@ public class MainActivity extends AppCompatActivity {
 
     private void openLibraryTab() {
         if (webView == null) {
+            return;
+        }
+        if (pendingLibraryUpdate < 0) {
+            pendingOpenLibrary = false;
+            webView.evaluateJavascript(
+                    "window.dispatchEvent(new Event('rpg-android-open-library'))", null);
             return;
         }
         pendingOpenLibrary = true;

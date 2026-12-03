@@ -198,7 +198,14 @@ export const YoutubeModal: React.FC<YoutubeModalProps> = ({
       });
 
       if (!res.ok) {
-        throw new Error('Ошибка запуска загрузки');
+        let detail = 'Ошибка запуска загрузки';
+        try {
+          const err = await res.json();
+          if (err?.detail) detail = err.detail;
+        } catch {
+          // ignore non-JSON error body
+        }
+        throw new Error(detail);
       }
 
       const data = await res.json();

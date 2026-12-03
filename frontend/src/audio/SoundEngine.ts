@@ -79,6 +79,7 @@ class ChannelSlot {
   isSolo: boolean = false;
   isPlaying: boolean = false;
   onStopComplete: (() => void) | null = null;
+  onStateChange: (() => void) | null = null;
   private stopTimer: ReturnType<typeof setTimeout> | null = null;
 
   private dataArray: Uint8Array;
@@ -120,19 +121,23 @@ class ChannelSlot {
         // of instantly firing "ended" at the last sample.
         this.audio.currentTime = 0;
       }
+      this.onStateChange?.();
     });
 
     this.audio.addEventListener("play", () => {
       this.isPlaying = true;
+      this.onStateChange?.();
     });
 
     this.audio.addEventListener("pause", () => {
       this.isPlaying = false;
+      this.onStateChange?.();
     });
 
     this.audio.addEventListener("error", (e) => {
       console.warn(`Audio error in slot ${this.id}:`, e);
       this.isPlaying = false;
+      this.onStateChange?.();
     });
   }
 
@@ -347,7 +352,11 @@ export class SoundEngine implements ISoundEngine {
       const slot = new ChannelSlot(i, this.ctx, this.masterGain);
       // After a fade-out completes, restore the effective gain with the
       // current Solo/Mute state instead of blindly restoring the fader.
-      slot.onStopComplete = () => this.updateSoloMuteState();
+      slot.onStopComplete = () => {
+        this.updateSoloMuteState();
+        this.notifyListeners();
+      };
+      slot.onStateChange = () => this.notifyListeners();
       this.slots.push(slot);
     }
 
@@ -409,12 +418,14 @@ export class SoundEngine implements ISoundEngine {
     } else {
       slot.play();
     }
+    this.notifyListeners();
   }
 
   stopSlot(slotIndex: number) {
     const slot = this.slots[slotIndex];
     if (slot) {
       slot.stop();
+      this.notifyListeners();
     }
   }
 
@@ -427,6 +438,7 @@ export class SoundEngine implements ISoundEngine {
       if (this.slots.some((s) => s.isSolo)) {
         this.updateSoloMuteState();
       }
+      this.notifyListeners();
     }
   }
 
@@ -434,6 +446,7 @@ export class SoundEngine implements ISoundEngine {
     const slot = this.slots[slotIndex];
     if (slot) {
       slot.setLoop(loop);
+      this.notifyListeners();
     }
   }
 
@@ -441,6 +454,7 @@ export class SoundEngine implements ISoundEngine {
     const slot = this.slots[slotIndex];
     if (slot) {
       slot.setPan(pan);
+      this.notifyListeners();
     }
   }
 
@@ -448,6 +462,7 @@ export class SoundEngine implements ISoundEngine {
     const slot = this.slots[slotIndex];
     if (slot) {
       slot.setPlaybackRate(rate);
+      this.notifyListeners();
     }
   }
 
@@ -455,6 +470,7 @@ export class SoundEngine implements ISoundEngine {
     const slot = this.slots[slotIndex];
     if (slot) {
       slot.seek(time);
+      this.notifyListeners();
     }
   }
 
@@ -463,6 +479,7 @@ export class SoundEngine implements ISoundEngine {
     if (slot) {
       slot.setMute(!slot.isMuted);
       this.updateSoloMuteState();
+      this.notifyListeners();
     }
   }
 
@@ -471,6 +488,7 @@ export class SoundEngine implements ISoundEngine {
     if (slot) {
       slot.setSolo(!slot.isSolo);
       this.updateSoloMuteState();
+      this.notifyListeners();
     }
   }
 
@@ -483,6 +501,7 @@ export class SoundEngine implements ISoundEngine {
     const slot = this.slots[slotIndex];
     if (slot) {
       slot.clear();
+      this.notifyListeners();
     }
   }
 
@@ -493,6 +512,7 @@ export class SoundEngine implements ISoundEngine {
       this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now);
       this.masterGain.gain.linearRampToValueAtTime(this.masterVolume, now + 0.05);
     }
+    this.notifyListeners();
   }
 
   getMasterVolume(): number {
@@ -513,6 +533,7 @@ export class SoundEngine implements ISoundEngine {
     const target = this.isMasterMuted ? 0 : this.masterVolume;
     this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now);
     this.masterGain.gain.linearRampToValueAtTime(target, now + 0.05);
+    this.notifyListeners();
     return this.isMasterMuted;
   }
 
@@ -522,6 +543,7 @@ export class SoundEngine implements ISoundEngine {
         s.stop(fadeOutSec);
       }
     });
+    this.notifyListeners();
   }
 
   playAll() {
@@ -530,6 +552,7 @@ export class SoundEngine implements ISoundEngine {
         s.play();
       }
     });
+    this.notifyListeners();
   }
 
   /**
@@ -603,6 +626,7 @@ export class SoundEngine implements ISoundEngine {
         slot.applyVolume(hasSolo);
       }
     }
+    this.notifyListeners();
   }
 
   destroy() {

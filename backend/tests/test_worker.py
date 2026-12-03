@@ -37,6 +37,23 @@ def test_cobalt_error_is_raised():
         raise AssertionError("expected RuntimeError")
 
 
+def test_request_cobalt_reads_http_400_json_error(monkeypatch):
+    import io
+    import urllib.error
+
+    body = io.BytesIO(b'{"status":"error","error":{"code":"error.api.youtube.login"}}')
+    err = urllib.error.HTTPError(
+        "https://cobalt.example/", 400, "Bad Request", {}, body
+    )
+
+    def raise_http_error(*args, **kwargs):
+        raise err
+
+    monkeypatch.setattr(yt_worker.urllib.request, "urlopen", raise_http_error)
+    payload = yt_worker.request_cobalt("https://cobalt.example", "https://youtube.com/watch?v=123")
+    assert payload["error"]["code"] == "error.api.youtube.login"
+
+
 def test_unsafe_media_urls_are_rejected():
     assert not is_safe_media_url("file:///C:/Windows/win.ini")
     assert not is_safe_media_url("http://127.0.0.1:8000/api/audio/x.mp3")

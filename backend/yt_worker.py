@@ -155,8 +155,17 @@ def request_cobalt(api: str, video_url: str) -> dict:
             "User-Agent": USER_AGENT,
         },
     )
-    with urllib.request.urlopen(request, timeout=60) as response:
-        body = response.read()
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            body = response.read()
+    except urllib.error.HTTPError as exc:
+        body = exc.read()
+        if not body:
+            raise
+        try:
+            return json.loads(body.decode("utf-8", errors="replace"))
+        except ValueError:
+            raise exc
     return json.loads(body.decode("utf-8", errors="replace"))
 
 
@@ -346,6 +355,15 @@ def main():
 
     library_dir = Path(args.library_dir)
     library_dir.mkdir(parents=True, exist_ok=True)
+    bundled_bin_dir = Path(__file__).resolve().parent / "bin"
+    if bundled_bin_dir.is_dir():
+        current_path = os.environ.get("PATH", "")
+        if str(bundled_bin_dir) not in current_path.split(os.pathsep):
+            os.environ["PATH"] = (
+                f"{bundled_bin_dir}{os.pathsep}{current_path}"
+                if current_path
+                else str(bundled_bin_dir)
+            )
     output_template = str(library_dir / f"{args.file_id}.%(ext)s")
     tag_list = [t.strip() for t in args.tags.split(",") if t.strip()] if args.tags else ["youtube"]
 

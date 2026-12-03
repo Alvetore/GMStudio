@@ -35,6 +35,11 @@ BASE_DIR = Path(
     os.environ.get("RPG_BACKEND_DIR")
     or (Path(sys.executable).resolve().parent if IS_FROZEN else Path(__file__).resolve().parent)
 )
+_BUNDLED_BIN_DIR = BASE_DIR / "bin"
+if _BUNDLED_BIN_DIR.is_dir():
+    _current_path = os.environ.get("PATH", "")
+    if str(_BUNDLED_BIN_DIR) not in _current_path.split(os.pathsep):
+        os.environ["PATH"] = f"{_BUNDLED_BIN_DIR}{os.pathsep}{_current_path}" if _current_path else str(_BUNDLED_BIN_DIR)
 STATIC_DIR = Path(
     os.environ.get("RPG_STATIC_DIR") or (BASE_DIR.parent / "frontend" / "dist")
 )
@@ -636,6 +641,8 @@ def build_ydl_opts(for_download: bool = False, custom_browser: Optional[str] = N
             'Accept-Language': 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7',
         }
     }
+    if shutil.which("node"):
+        opts['js_runtimes'] = {'node': {}}
 
     # 1. Cookie file check (cookies.txt) - isolated temporary copy to prevent yt-dlp from mutating original
     if (cookie_source in ("auto", "file")) and COOKIES_FILE.exists() and COOKIES_FILE.stat().st_size > 10:
@@ -860,10 +867,11 @@ def export_library():
 
     def iter_archive():
         writer = _ChunkedZipWriter()
-        # Audio is already compressed, so STORED (the archive default here)
-        # avoids a pointless CPU-heavy deflate pass over hundreds of
-        # megabytes; the small JSON entries are deflated explicitly.
-        with zipfile.ZipFile(writer, "w", zipfile.ZIP_STORED, allowZip64=True) as archive:
+        # Use ZIP_DEFLATED with fast compresslevel=1 across all entries: because the
+        # stream writer is non-seekable, Python marks entries with bit 0x08 (EXT
+        # descriptor), and Android's Java ZipInputStream rejects EXT descriptors on
+        # ZIP_STORED entries ("only DEFLATED entries can have EXT descriptor").
+        with zipfile.ZipFile(writer, "w", zipfile.ZIP_DEFLATED, allowZip64=True, compresslevel=1) as archive:
             archive.writestr(
                 "manifest.json",
                 json.dumps(manifest, ensure_ascii=False, indent=2),

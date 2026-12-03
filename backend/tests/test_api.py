@@ -210,6 +210,9 @@ def test_library_export_contains_audio_and_presets(client):
     assert "presets.json" in names
     assert f"audio/{track['filename']}" in names
     assert archive.read(f"audio/{track['filename']}") == fake_mp3
+    # Java ZipInputStream on Android rejects ZIP_STORED entries with EXT descriptors.
+    for info in archive.infolist():
+        assert info.compress_type == zipfile.ZIP_DEFLATED
 
     manifest = json.loads(archive.read("manifest.json"))
     assert manifest["format"] == "rpg-soundscape-library"

@@ -1,0 +1,557 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+
+    /* Stock Tailwind palette as "R G B" channels — see tailwind.config.js.
+       The [data-theme] blocks below override these inside the combat
+       tracker container only. */
+    --c-slate-50: 248 250 252;
+    --c-slate-100: 241 245 249;
+    --c-slate-200: 226 232 240;
+    --c-slate-300: 203 213 225;
+    --c-slate-400: 148 163 184;
+    --c-slate-500: 100 116 139;
+    --c-slate-600: 71 85 105;
+    --c-slate-700: 51 65 85;
+    --c-slate-800: 30 41 59;
+    --c-slate-900: 15 23 42;
+    --c-slate-950: 2 6 23;
+    --c-amber-50: 255 251 235;
+    --c-amber-100: 254 243 199;
+    --c-amber-200: 253 230 138;
+    --c-amber-300: 252 211 77;
+    --c-amber-400: 251 191 36;
+    --c-amber-500: 245 158 11;
+    --c-amber-600: 217 119 6;
+    --c-amber-700: 180 83 9;
+    --c-amber-800: 146 64 14;
+    --c-amber-900: 120 53 15;
+    --c-amber-950: 69 26 3;
+  }
+
+  html {
+    background: #080a10;
+  }
+
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: #0c0e14;
+    color: #e2e8f0;
+    min-height: 100vh;
+  }
+
+  h1, h2, h3, .font-rpg {
+    font-family: var(--theme-font, 'Cinzel'), serif, Georgia;
+  }
+
+  ::selection {
+    background: rgba(234, 179, 8, 0.35);
+    color: #fff;
+  }
+
+  :focus-visible {
+    outline: 2px solid rgba(234, 179, 8, 0.65);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .rpg-card {
+    position: relative;
+    border-radius: 1.15rem;
+    border: 1px solid rgba(148, 163, 184, 0.12);
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.018)),
+      rgba(18, 22, 32, 0.82);
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.045) inset,
+      0 18px 45px -28px rgba(0, 0, 0, 0.9);
+    backdrop-filter: blur(14px);
+  }
+
+  .rpg-card-hover {
+    transition:
+      border-color 180ms ease,
+      transform 180ms ease,
+      box-shadow 180ms ease,
+      background-color 180ms ease;
+  }
+
+  .rpg-card-hover:hover {
+    border-color: rgba(234, 179, 8, 0.28);
+    transform: translateY(-2px);
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.06) inset,
+      0 24px 55px -30px rgba(0, 0, 0, 0.95),
+      0 0 35px -22px rgba(234, 179, 8, 0.35);
+  }
+
+  .rpg-kicker {
+    font-size: 0.625rem;
+    line-height: 1;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: #94a3b8;
+    font-weight: 700;
+  }
+
+  .rpg-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    border-radius: 9999px;
+    border: 1px solid rgba(148, 163, 184, 0.14);
+    background: rgba(15, 19, 29, 0.72);
+    padding: 0.25rem 0.6rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    color: #94a3b8;
+  }
+
+  .rpg-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    border-radius: 0.8rem;
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    background: rgba(30, 41, 59, 0.72);
+    color: #e2e8f0;
+    font-size: 0.75rem;
+    font-weight: 600;
+    transition:
+      background-color 160ms ease,
+      border-color 160ms ease,
+      color 160ms ease,
+      transform 160ms ease;
+  }
+
+  .rpg-btn:hover {
+    background: rgba(51, 65, 85, 0.82);
+    border-color: rgba(148, 163, 184, 0.3);
+  }
+
+  .rpg-btn:active {
+    transform: translateY(1px);
+  }
+
+  .rpg-btn-primary {
+    border-color: rgba(234, 179, 8, 0.6);
+    background: linear-gradient(180deg, #facc15, #eab308);
+    color: #17130a;
+    box-shadow: 0 8px 24px -14px rgba(234, 179, 8, 0.75);
+  }
+
+  .rpg-btn-primary:hover {
+    background: linear-gradient(180deg, #fde047, #facc15);
+    border-color: rgba(250, 204, 21, 0.9);
+  }
+
+  .rpg-input {
+    width: 100%;
+    border-radius: 0.8rem;
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    background: rgba(8, 11, 18, 0.72);
+    color: #e2e8f0;
+    transition: border-color 160ms ease, box-shadow 160ms ease;
+  }
+
+  .rpg-input::placeholder {
+    color: #64748b;
+  }
+
+  .rpg-input:focus {
+    outline: none;
+    border-color: rgba(234, 179, 8, 0.55);
+    box-shadow: 0 0 0 3px rgba(234, 179, 8, 0.09);
+  }
+
+  .rpg-divider {
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(148, 163, 184, 0.16), transparent);
+  }
+
+  .rpg-ambient {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+    z-index: 0;
+    background:
+      radial-gradient(900px 500px at 12% -10%, rgba(234, 179, 8, 0.09), transparent 62%),
+      radial-gradient(800px 500px at 98% 0%, rgba(56, 189, 248, 0.06), transparent 60%),
+      radial-gradient(900px 600px at 50% 110%, rgba(168, 85, 247, 0.055), transparent 64%);
+  }
+
+  .rpg-ambient::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    opacity: 0.22;
+    background-image:
+      linear-gradient(rgba(148, 163, 184, 0.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(148, 163, 184, 0.05) 1px, transparent 1px);
+    background-size: 44px 44px;
+    mask-image: linear-gradient(to bottom, black, transparent 72%);
+  }
+
+  .rpg-scroll-fade {
+    scrollbar-gutter: stable;
+  }
+
+  /* Combat tracker controls. One height, and never shrunk or line-broken:
+     toolbar rows stay even at any window width, and a row that does not
+     fit wraps whole buttons to the next line instead of squeezing them. */
+  .trk-btn {
+    @apply inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-semibold transition;
+  }
+
+  .trk-btn-icon {
+    @apply inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition;
+  }
+}
+
+/* Hide scrollbars for horizontal category rails */
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+/* Custom Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #11141d;
+}
+::-webkit-scrollbar-thumb {
+  background: #2a3447;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #475569;
+}
+
+/* Custom Range Slider styling for audio faders */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 5px;
+  background: linear-gradient(90deg, rgba(234, 179, 8, 0.55), rgba(34, 41, 56, 0.9));
+  border-radius: 9999px;
+  outline: none;
+  cursor: pointer;
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border: 2px solid rgba(12, 14, 20, 0.9);
+  border-radius: 50%;
+  background: #facc15;
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+  box-shadow: 0 0 0 1px rgba(234, 179, 8, 0.55), 0 0 14px rgba(234, 179, 8, 0.45);
+}
+input[type="range"]::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+  box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.8), 0 0 20px rgba(234, 179, 8, 0.65);
+}
+input[type="range"]::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border: 2px solid rgba(12, 14, 20, 0.9);
+  border-radius: 50%;
+  background: #facc15;
+  cursor: pointer;
+}
+
+/* Volume Slider Vertical (if used) */
+.slider-vertical {
+  writing-mode: bt-lr;
+  -webkit-appearance: slider-vertical;
+}
+
+/* ============================================================
+   COMBAT TRACKER THEMES (ported from IniTracker, Tailwind 3).
+   Applied via [data-theme] on the combat tab container; the
+   palette overrides use the same "R G B" channel variables the
+   Tailwind config wraps slate/amber utilities in.
+   ============================================================ */
+
+button, a, input, select, textarea {
+  touch-action: manipulation;
+}
+
+/* Mobile readability: small utility text should not be microscopic on phones. */
+@media (max-width: 639px) {
+  .text-\[9px\] {
+    font-size: 11px;
+    line-height: 1.35;
+  }
+  .text-\[10px\] {
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  .text-\[11px\] {
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .text-xs {
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .text-sm {
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  .text-base {
+    font-size: 17px;
+    line-height: 1.5;
+  }
+  button[type="submit"] {
+    min-height: 42px;
+  }
+  button[aria-label="Закрыть"] {
+    min-width: 40px;
+    min-height: 40px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+}
+
+/* 1. КЛАССИЧЕСКОЕ ФЭНТЕЗИ / ЗОЛОТО ДРАКОНА (Default / Fantasy) */
+[data-theme="fantasy"] {
+  --theme-accent: #f59e0b;
+  --theme-font: 'Cinzel', serif;
+}
+
+/* 2. КРОВЬ И ПЕПЕЛ / ТЁМНОЕ ФЭНТЕЗИ (Grimdark) */
+[data-theme="grimdark"] {
+  --theme-accent: #e11d48;
+  --theme-font: 'Cinzel', serif;
+
+  --c-slate-950: 9 3 5;
+  --c-slate-900: 23 7 13;
+  --c-slate-800: 36 12 21;
+  --c-slate-700: 84 23 49;
+  --c-amber-500: 225 29 72;
+  --c-amber-400: 244 63 94;
+  --c-amber-300: 251 113 133;
+  --c-amber-700: 159 18 57;
+
+  background-color: #090305 !important;
+  color: #ffe4e6 !important;
+}
+
+[data-theme="grimdark"] [class^="border-slate-800"],
+[data-theme="grimdark"] [class*=" border-slate-800"] {
+  border-color: #3b1122 !important;
+}
+
+[data-theme="grimdark"] [class^="border-slate-700"],
+[data-theme="grimdark"] [class*=" border-slate-700"] {
+  border-color: #541731 !important;
+}
+
+/* 3. КИБЕР-НЕОН / SCI-FI (Cyberpunk) */
+[data-theme="cyberpunk"] {
+  --theme-accent: #06b6d4;
+  --theme-font: 'Rajdhani', sans-serif;
+
+  --c-slate-950: 2 5 18;
+  --c-slate-900: 7 18 43;
+  --c-slate-800: 14 34 79;
+  --c-slate-700: 26 69 153;
+  --c-amber-500: 6 182 212;
+  --c-amber-400: 34 211 238;
+  --c-amber-300: 34 211 238;
+  --c-amber-700: 14 116 144;
+
+  background-color: #020512 !important;
+  color: #e0f2fe !important;
+}
+
+[data-theme="cyberpunk"] [class^="border-slate-800"],
+[data-theme="cyberpunk"] [class*=" border-slate-800"] {
+  border-color: #123270 !important;
+}
+
+[data-theme="cyberpunk"] [class^="border-slate-700"],
+[data-theme="cyberpunk"] [class*=" border-slate-700"] {
+  border-color: #1a4599 !important;
+}
+
+/* 4. ЗОВ КТУЛХУ / МИСТИКА (Eldritch Horror) */
+[data-theme="eldritch"] {
+  --theme-accent: #10b981;
+  --theme-font: 'Crimson Pro', serif;
+
+  --c-slate-950: 2 10 6;
+  --c-slate-900: 6 24 14;
+  --c-slate-800: 11 46 27;
+  --c-slate-700: 26 102 60;
+  --c-amber-500: 16 185 129;
+  --c-amber-400: 52 211 153;
+  --c-amber-300: 52 211 153;
+  --c-amber-700: 4 120 87;
+
+  background-color: #020a06 !important;
+  color: #d1fae5 !important;
+}
+
+[data-theme="eldritch"] [class^="border-slate-800"],
+[data-theme="eldritch"] [class*=" border-slate-800"] {
+  border-color: #124a2b !important;
+}
+
+[data-theme="eldritch"] [class^="border-slate-700"],
+[data-theme="eldritch"] [class*=" border-slate-700"] {
+  border-color: #1a663c !important;
+}
+
+/* 5. СТАРИННЫЙ ПЕРГАМЕНТ / СВЕТЛАЯ ТЕМА (Parchment) */
+[data-theme="parchment"] {
+  --theme-accent: #b45309;
+  --theme-font: 'Crimson Pro', serif;
+
+  /* Surfaces */
+  --c-slate-950: 244 236 223;
+  --c-slate-900: 255 253 248;
+  --c-slate-800: 235 220 197;
+  --c-slate-700: 196 167 128;
+
+  /* Text */
+  --c-slate-600: 107 84 58;
+  --c-slate-500: 125 99 68;
+  --c-slate-400: 92 72 48;
+  --c-slate-300: 43 31 15;
+  --c-slate-200: 43 31 15;
+  --c-slate-100: 26 18 8;
+
+  /* Accents and tinted badges */
+  --c-amber-500: 180 83 9;
+  --c-amber-400: 146 64 14;
+  --c-amber-300: 180 83 9;
+  --c-amber-200: 120 53 15;
+  --c-amber-700: 120 53 15;
+  --c-amber-950: 243 225 196;
+  --c-amber-900: 236 212 174;
+  --c-amber-800: 201 160 107;
+
+  background-color: #f4ecdf !important;
+  color: #1a1208 !important;
+}
+
+[data-theme="parchment"] [class^="border-slate-800"],
+[data-theme="parchment"] [class*=" border-slate-800"] {
+  border-color: #d6be9d !important;
+}
+
+[data-theme="parchment"] [class^="border-slate-700"],
+[data-theme="parchment"] [class*=" border-slate-700"] {
+  border-color: #c4a780 !important;
+}
+
+[data-theme="parchment"] [class^="border-slate-900"],
+[data-theme="parchment"] [class*=" border-slate-900"] {
+  border-color: #cdb897 !important;
+}
+
+[data-theme="parchment"] .text-white {
+  color: #1a1208 !important;
+}
+
+[data-theme="parchment"] .hover\:text-white:hover {
+  color: #1a1208 !important;
+}
+
+/* Keep light text on solid colored buttons, avatars, and hover pills in the light theme. */
+[data-theme="parchment"] .text-white:is(
+  .avatar-solid,
+  .bg-emerald-600,
+  .bg-emerald-500,
+  .bg-indigo-600,
+  .bg-indigo-500,
+  .bg-rose-600,
+  .bg-rose-500,
+  .bg-blue-600,
+  .bg-blue-500,
+  .bg-red-600,
+  .bg-red-500
+),
+[data-theme="parchment"] .hover\:text-white:is(
+  .hover\:bg-blue-600,
+  .hover\:bg-rose-600,
+  .hover\:bg-emerald-600,
+  .hover\:bg-indigo-600,
+  .hover\:bg-red-600
+):hover {
+  color: #fffdf8 !important;
+}
+
+/* Light-theme readable surfaces for alerts and catalog headers. */
+[data-theme="parchment"] .bg-red-950\/60,
+[data-theme="parchment"] .bg-red-950\/80 {
+  background-color: #fee2e2 !important;
+  color: #7f1d1d !important;
+}
+
+[data-theme="parchment"] .bg-emerald-950\/60 {
+  background-color: #d1fae5 !important;
+  color: #065f46 !important;
+}
+
+[data-theme="parchment"] .bg-blue-950\/60 {
+  background-color: #dbeafe !important;
+  color: #1e3a8a !important;
+}
+
+[data-theme="parchment"] .border-white {
+  border-color: #1a1208 !important;
+}
+
+/* The tracker themes remap only slate and amber. The soundtrack chip's
+   "playing" green and "stop" red are not remapped, and their dark-theme
+   shades vanish on parchment - so they get dark variants for the light theme. */
+[data-theme="parchment"] .trk-sound-chip-playing {
+  border-color: rgba(6, 95, 70, 0.45);
+  background-color: rgba(16, 185, 129, 0.16);
+  color: #065f46;
+}
+
+[data-theme="parchment"] .trk-sound-chip-stop {
+  border-color: rgba(185, 28, 28, 0.45);
+  background-color: rgba(185, 28, 28, 0.12);
+  color: #b91c1c;
+}
+
+/* Modal backdrops. Tracker modals are rendered inside "space-y-*" blocks,
+   and that sibling spacing adds a top margin to the full-screen backdrop,
+   peeling it off the top of the viewport (a 20-24px strip that stays
+   unshaded and clickable). A full-screen backdrop takes no such margin.
+   The selector is spelled out to out-rank the space-y utility
+   (".space-y-5 > :not([hidden]) ~ :not([hidden])"). */
+div.fixed.inset-0.z-50 {
+  margin-top: 0;
+}
+
+/* Touch screens have no hover: the card controls that only appear on hover
+   (delete track, delete preset) would stay invisible for good. */
+@media (hover: none) {
+  .group .group-hover\:opacity-100 {
+    opacity: 1;
+    color: rgb(148 163 184);
+  }
+}
+

@@ -1,0 +1,48 @@
+# Node dependencies
+node_modules/
+frontend/node_modules/
+
+# Electron / build outputs
+release/
+frontend/dist/
+backend-dist/
+build/
+backend/bin/*.exe
+backend/bin/*.dll
+backend/bin/THIRD_PARTY_NOTICES.txt
+*.lnk
+
+# Python cache
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*$py.class
+*.tmp
+*.log
+
+# Sensitive data / personal cookies / local runtime data
+backend/data/
+*.pem
+*.key
+.env
+
+# OS files
+Thumbs.db
+[Dd]esktop.ini
+.DS_Store
+
+# Android build / local configuration
+android/.gradle/
+android/local.properties
+android/keystore.properties
+android/rpg-release.keystore
+android/app/src/main/assets/www/
+android/captures/
+*.apk
+*.aab
+
+# IDEs & assistant scratch
+.vscode/
+.idea/
+.zcode/
+*.iml

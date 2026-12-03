@@ -1,0 +1,333 @@
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { CombatTrackerView } from './CombatTrackerView';
+import { ActiveCombatState, Combatant, PartyMember } from '../../types/combat';
+
+function combatant(overrides: Partial<Combatant> & Pick<Combatant, 'id' | 'name'>): Combatant {
+  return {
+    type: 'enemy',
+    initiative: 10,
+    initiativeModifier: 0,
+    hp: { current: 10, max: 10, temp: 0 },
+    armorClass: 10,
+    conditions: [],
+    notes: '',
+    isDefeated: false,
+    isDelayed: false,
+    ...overrides,
+  };
+}
+
+function state(overrides: Partial<ActiveCombatState> = {}): ActiveCombatState {
+  return {
+    isActive: false,
+    round: 1,
+    currentTurnIndex: 0,
+    combatants: [],
+    log: [],
+    diceSystem: 'd20',
+    turnHistory: [],
+    ...overrides,
+  };
+}
+
+function renderTracker(combatState: ActiveCombatState, party: PartyMember[] = []) {
+  const onUpdateCombatState = vi.fn();
+  render(
+    <CombatTrackerView
+      combatState={combatState}
+      onUpdateCombatState={onUpdateCombatState}
+      party={party}
+      templates={[]}
+      encounters={[]}
+    />
+  );
+  return onUpdateCombatState;
+}
+
+const hero: PartyMember = {
+  id: 'hero-1',
+  name: 'Герой',
+  maxHp: 20,
+  currentHp: 20,
+  armorClass: 15,
+  initiativeModifier: 3,
+};
+
+describe('CombatTrackerView turn handling', () => {
+  it('clears delay markers when combat is reset to preparation', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const delay = combatant({ id: 'a', name: 'Активный', initiative: 30, isDelayed: true });
+    const other = combatant({ id: 'b', name: 'Другой', initiative: 20 });
+    const onUpdate = renderTracker(
+      state({ isActive: true, round: 3, currentTurnIndex: 0, combatants: [delay, other] })
+    );
+
+    await user.click(screen.getByTitle('Сбросить бой к фазе подготовки'));
+
+    expect(onUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        isActive: false,
+        round: 1,
+        currentTurnIndex: 0,
+        turnHistory: [],
+      })
+    );
+    const nextState = onUpdate.mock.calls[0][0] as ActiveCombatState;
+    expect(nextState.combatants.every((item) => !item.isDelayed)).toBe(true);
+  });
+
+  it('starts on the first eligible combatant and clears prep delay flags', async () => {
+    const user = userEvent.setup();
+    const defeated = combatant({
+      id: 'dead',
+      name: 'Поверженный',
+      initiative: 30,
+      isDefeated: true,
+    });
+    const delayed = combatant({
+      id: 'delayed',
+      name: 'Задержанный',
+      initiative: 20,
+      isDelayed: true,
+    });
+    const player = combatant({ id: 'player', name: 'Игрок', type: 'player', initiative: 10 });
+    const onUpdate = renderTracker(
+      state({ combatants: [defeated, delayed, player] })
+    );
+
+    await user.click(screen.getByRole('button', { name: /НАЧАТЬ БОЙ/ }));
+
+    const nextState = onUpdate.mock.calls[0][0] as ActiveCombatState;
+    expect(nextState.isActive).toBe(true);
+    expect(nextState.currentTurnIndex).toBe(1);
+    expect(nextState.combatants[1].isDelayed).toBe(false);
+  });
+
+  it('disables combat start when every participant is defeated', () => {
+    renderTracker(
+      state({
+        combatants: [
+          combatant({ id: 'dead-1', name: 'Мёртвый 1', isDefeated: true }),
+          combatant({ id: 'dead-2', name: 'Мёртвый 2', isDefeated: true }),
+        ],
+      })
+    );
+
+    expect(screen.getByRole('button', { name: /НАЧАТЬ БОЙ/ })).toBeDisabled();
+  });
+
+  it('delaying the active combatant skips a defeated neighbour', async () => {
+    const user = userEvent.setup();
+    const active = combatant({ id: 'active', name: 'Активный', initiative: 30 });
+    const dead = combatant({ id: 'dead', name: 'Поверженный', initiative: 20, isDefeated: true });
+    const alive = combatant({ id: 'alive', name: 'Живой', initiative: 10 });
+    const onUpdate = renderTracker(
+      state({ isActive: true, round: 1, currentTurnIndex: 0, combatants: [active, dead, alive] })
+    );
+
+    const activeCard = screen.getByRole('heading', {
+      level: 4,
+      name: 'Активный',
+    }).closest('.rounded-2xl') as HTMLElement;
+    await user.click(
+      within(activeCard).getByTitle('Задержать ход: перенести в конец раунда')
+    );
+
+    const nextState = onUpdate.mock.calls[0][0] as ActiveCombatState;
+    expect(nextState.combatants.map((item) => item.id)).toEqual(['dead', 'alive', 'active']);
+    expect(nextState.currentTurnIndex).toBe(1);
+    expect(nextState.combatants[2].isDelayed).toBe(true);
+    expect(nextState.round).toBe(1);
+  });
+
+  it('removing the active combatant passes the turn to the next eligible one', async () => {
+    const user = userEvent.setup();
+    const active = combatant({ id: 'active', name: 'Активный', initiative: 30 });
+    const dead = combatant({ id: 'dead', name: 'Поверженный', initiative: 20, isDefeated: true });
+    const alive = combatant({ id: 'alive', name: 'Живой', initiative: 10 });
+    const onUpdate = renderTracker(
+      state({ isActive: true, round: 1, currentTurnIndex: 0, combatants: [active, dead, alive] })
+    );
+
+    const activeCard = screen.getByRole('heading', {
+      level: 4,
+      name: 'Активный',
+    }).closest('.rounded-2xl') as HTMLElement;
+    await user.click(within(activeCard).getByTitle('Удалить из боя'));
+
+    const nextState = onUpdate.mock.calls[0][0] as ActiveCombatState;
+    expect(nextState.combatants.map((item) => item.id)).toEqual(['dead', 'alive']);
+    expect(nextState.currentTurnIndex).toBe(1);
+    expect(nextState.round).toBe(1);
+  });
+
+  it('rolls initiative when a party hero joins an active combat', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5); // d20 => 11, +3 => 14
+    const onUpdate = renderTracker(
+      state({
+        isActive: true,
+        currentTurnIndex: 0,
+        combatants: [combatant({ id: 'enemy', name: 'Враг', initiative: 30 })],
+      }),
+      [hero]
+    );
+
+    await user.click(
+      screen.getByTitle('Выбрать персонажей партии для добавления в бой')
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Добавить героев партии в бой' });
+    await user.click(within(dialog).getByRole('button', { name: /В бой/ }));
+
+    const nextState = onUpdate.mock.calls[0][0] as ActiveCombatState;
+    const added = nextState.combatants.find((item) => item.sourcePartyMemberId === hero.id);
+    expect(added?.initiative).toBe(14);
+    expect(added?.initiativeModifier).toBe(3);
+  });
+
+  it('opens notes by default when the combatant is configured that way', async () => {
+    const user = userEvent.setup();
+    const noteText = 'Скрытая атака: 2d6';
+    const combatantWithNotes = combatant({
+      id: 'notes',
+      name: 'Болтливый NPC',
+      notes: noteText,
+      notesVisibleByDefault: true,
+    });
+    renderTracker(
+      state({ isActive: true, currentTurnIndex: 0, combatants: [combatantWithNotes] })
+    );
+
+    expect(screen.getByText(noteText)).toBeInTheDocument();
+    await user.click(screen.getByTitle('Заметки (открыты по умолчанию)'));
+    expect(screen.queryByText(noteText)).not.toBeInTheDocument();
+
+    await user.click(screen.getByTitle('Заметки (открыты по умолчанию)'));
+    expect(screen.getByText(noteText)).toBeInTheDocument();
+  });
+
+  it('keeps notes closed by default unless requested', async () => {
+    const user = userEvent.setup();
+    const noteText = 'Аура страха';
+    const combatantWithNotes = combatant({
+      id: 'notes',
+      name: 'Молчаливый NPC',
+      notes: noteText,
+    });
+    renderTracker(
+      state({ isActive: true, currentTurnIndex: 0, combatants: [combatantWithNotes] })
+    );
+
+    expect(screen.queryByText(noteText)).not.toBeInTheDocument();
+    await user.click(screen.getByTitle('Заметки'));
+    expect(screen.getByText(noteText)).toBeInTheDocument();
+  });
+
+  it('toggles notes and opens formatted statblock independently without raw actions button', async () => {
+    const user = userEvent.setup();
+    const noteText = 'Тактика: держится сзади';
+    const actionText = 'Короткий лук: +4, 1d6+2';
+    const combatantWithDetails = combatant({
+      id: 'details',
+      name: 'Гоблин',
+      notes: noteText,
+      actionsAndAttacks: actionText,
+    });
+    renderTracker(
+      state({ isActive: true, currentTurnIndex: 0, combatants: [combatantWithDetails] })
+    );
+
+    expect(screen.queryByTitle('Действия и атаки')).not.toBeInTheDocument();
+    expect(screen.queryByText(noteText)).not.toBeInTheDocument();
+    expect(screen.queryByText('Короткий лук')).not.toBeInTheDocument();
+
+    await user.click(screen.getByTitle('Заметки'));
+    expect(screen.getByText(noteText)).toBeInTheDocument();
+    expect(screen.queryByText('Короткий лук')).not.toBeInTheDocument();
+
+    await user.click(screen.getByTitle('Открыть статблок'));
+    expect(screen.getByText('Короткий лук')).toBeInTheDocument();
+    expect(screen.getByTitle('Бросить 1d6+2')).toBeInTheDocument();
+    expect(screen.getByText(noteText)).toBeInTheDocument();
+  });
+
+  it('labels neutral and hazard combatants distinctly in active combat', () => {
+    renderTracker(
+      state({
+        isActive: true,
+        currentTurnIndex: 0,
+        combatants: [
+          combatant({ id: 'neutral', name: 'Наёмник', type: 'neutral' }),
+          combatant({ id: 'hazard', name: 'Лавина', type: 'hazard' }),
+        ],
+      })
+    );
+
+    expect(screen.getByText('Нейтрал')).toBeInTheDocument();
+    expect(screen.getByText('Событие')).toBeInTheDocument();
+  });
+
+  it('automatically displays the active combatant statblock panel and rolls attack/damage into the log', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    const dragon = combatant({
+      id: 'dragon',
+      name: 'Огр-вожак',
+      initiative: 18,
+      statblock: {
+        speed: '40 фт.',
+        savingThrows: 'СИЛ +6',
+        damageVulnerabilities: 'огонь',
+        actions: [
+          {
+            name: 'Большая дубина',
+            description: 'Атака оружием: +6 к попаданию. Попадание: 13 (2к8 + 4) дробящего урона.',
+          },
+        ],
+      },
+    });
+    const onUpdate = renderTracker(
+      state({
+        isActive: true,
+        currentTurnIndex: 0,
+        combatants: [dragon],
+      })
+    );
+
+    expect(screen.getByText('40 фт.')).toBeInTheDocument();
+    expect(screen.getByText(/Уязвимость \(×2\)/)).toBeInTheDocument();
+    expect(screen.getByText('Большая дубина')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '2к8 + 4' }));
+
+    const updatedState = onUpdate.mock.calls[0][0] as ActiveCombatState;
+    expect(updatedState.log[0].type).toBe('roll');
+    expect(updatedState.log[0].message).toContain('Огр-вожак • Большая дубина');
+    expect(updatedState.log[0].message).toContain('2к8+4');
+  });
+
+  it('does not advance turn on Space when an external dialog is open', () => {
+    const first = combatant({ id: 'a', name: 'Первый', initiative: 20 });
+    const second = combatant({ id: 'b', name: 'Второй', initiative: 10 });
+    const onUpdate = renderTracker(
+      state({
+        isActive: true,
+        currentTurnIndex: 0,
+        combatants: [first, second],
+      })
+    );
+
+    const externalDialog = document.createElement('div');
+    externalDialog.setAttribute('role', 'dialog');
+    document.body.appendChild(externalDialog);
+    try {
+      fireEvent.keyDown(document.body, { key: ' ', code: 'Space' });
+      expect(onUpdate).not.toHaveBeenCalled();
+    } finally {
+      externalDialog.remove();
+    }
+  });
+});

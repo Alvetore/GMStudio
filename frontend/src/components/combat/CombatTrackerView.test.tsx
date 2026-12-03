@@ -330,4 +330,61 @@ describe('CombatTrackerView turn handling', () => {
       externalDialog.remove();
     }
   });
+
+  it('closes open combatant modals when combat is cleared or target combatant disappears', async () => {
+    const user = userEvent.setup();
+    const target = combatant({ id: 'hero-1', name: 'Герой', initiative: 18 });
+    const initialState = state({
+      isActive: true,
+      currentTurnIndex: 0,
+      combatants: [target],
+    });
+    const onUpdate = vi.fn();
+
+    const { rerender } = render(
+      <CombatTrackerView
+        combatState={initialState}
+        onUpdateCombatState={onUpdate}
+        party={[]}
+        templates={[]}
+        encounters={[]}
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Урон/Хил' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    rerender(
+      <CombatTrackerView
+        combatState={null}
+        onUpdateCombatState={onUpdate}
+        party={[]}
+        templates={[]}
+        encounters={[]}
+      />
+    );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    rerender(
+      <CombatTrackerView
+        combatState={initialState}
+        onUpdateCombatState={onUpdate}
+        party={[]}
+        templates={[]}
+        encounters={[]}
+      />
+    );
+    await user.click(screen.getByRole('button', { name: 'Урон/Хил' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    try {
+      await user.click(screen.getByRole('button', { name: 'Очистить список боя' }));
+    } finally {
+      confirmSpy.mockRestore();
+    }
+
+    expect(onUpdate).toHaveBeenLastCalledWith(null);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
 });

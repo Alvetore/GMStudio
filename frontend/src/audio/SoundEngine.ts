@@ -563,8 +563,9 @@ export class SoundEngine implements ISoundEngine {
     crossfadeSec: number = 1.5,
     libraryTracks: TrackInput[] = []
   ) {
-    // 1. If crossfade requested, fade out currently playing slots
-    if (crossfadeSec > 0) {
+    // 1. If crossfade requested and something is currently playing, fade it out first
+    const hasActivePlayback = this.slots.some((slot) => slot.isPlaying);
+    if (crossfadeSec > 0 && hasActivePlayback) {
       for (const slot of this.slots) {
         if (slot.isPlaying) {
           slot.fadeTo(0.001, crossfadeSec * 0.8);

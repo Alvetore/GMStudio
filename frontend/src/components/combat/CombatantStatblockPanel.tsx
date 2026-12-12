@@ -3,6 +3,7 @@ import { Combatant, CombatStatblock, CreatureTemplate } from '../../types/combat
 import { getCreatureTypeMeta } from '../../utils/creatureType';
 import { parseDiceFormula, rollD20WithModifier } from '../../utils/dice';
 import {
+  ABILITY_META,
   extractStatblockFromCatalogMonster,
   getStatblockSections,
   ParsedActionSection,
@@ -45,15 +46,6 @@ interface StatblockPanelProps {
   onClose?: () => void;
   isActiveTurn?: boolean;
 }
-
-const ABILITY_META = [
-  { key: 'str' as const, label: 'СИЛ' },
-  { key: 'dex' as const, label: 'ЛОВ' },
-  { key: 'con' as const, label: 'ТЕЛ' },
-  { key: 'int' as const, label: 'ИНТ' },
-  { key: 'wis' as const, label: 'МУД' },
-  { key: 'cha' as const, label: 'ХАР' },
-];
 
 const catalogCache = new Map<string, CombatStatblock>();
 

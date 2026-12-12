@@ -155,7 +155,7 @@ async def lifespan(_app: FastAPI):
         await playback_hub.close_all()
 
 
-app = FastAPI(title="GM Studio", version="2.0.1", lifespan=lifespan)
+app = FastAPI(title="GM Studio", version="2.1.0", lifespan=lifespan)
 
 def _request_token(request: Request) -> str:
     return (

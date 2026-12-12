@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ActiveCombatState, Combatant, Condition } from '../types/combat';
 import { sortCombatantsPreservingTurn } from './combatUtils';
+import { applyGroupHp } from './combatHp';
 import {
   applyMoveOrder,
   applyNextTurn,
@@ -38,6 +39,38 @@ function state(overrides: Partial<ActiveCombatState> = {}): ActiveCombatState {
     ...overrides,
   };
 }
+
+describe('group HP', () => {
+  const a = combatant({id: 'a', name: 'Огр', hp: {current: 7, max: 8, temp: 3}});
+  const b = combatant({id: 'b', name: 'Гоблин', hp: {current: 4, max: 4, temp: 0}});
+  const c = combatant({id: 'c', name: 'Элиас'});
+  const battle = state({combatants: [a, b, c]});
+  const ids = new Set(['a', 'b', 'gone']);
+
+  it('rounds half damage down before absorption and records the actual total once', () => {
+    const hit = applyGroupHp(battle, ids, -9, new Map([['a', {half: true}]]));
+    expect(hit.combatants[0].hp).toEqual({current: 6, max: 8, temp: 0});
+    expect(hit.combatants[1]).toMatchObject({hp: {current: 0}, isDefeated: true});
+    expect(hit.combatants[2]).toBe(c);
+    expect(hit.log).toHaveLength(1);
+    expect(hit.log[0].message).toContain('8 HP');
+    expect(battle.combatants[0].hp.temp).toBe(3);
+    const healed = applyGroupHp(hit, ids, 12);
+    expect(healed.combatants[0].hp.current).toBe(8);
+    expect(healed.combatants[1]).toMatchObject({hp: {current: 4}, isDefeated: false});
+    expect(applyGroupHp(healed, ids, 1)).toBe(healed);
+  });
+
+  it('keeps temporary HP on healing and absorbs small hits', () => {
+    expect(applyGroupHp(battle, ids, 9).combatants[0].hp).toEqual({current: 8, max: 8, temp: 3});
+    expect(applyGroupHp(battle, ids, -2).combatants[0].hp).toEqual({current: 7, max: 8, temp: 1});
+  });
+
+  it('skips empty, invalid and stale actions', () => {
+    for (const n of [0, NaN, 1.5, 1000, -Infinity]) expect(applyGroupHp(battle, ids, n)).toBe(battle);
+    expect(applyGroupHp(battle, new Set(['removed']), -2)).toBe(battle);
+  });
+});
 
 describe('buildStartCombat', () => {
   it('preserves the postponed turns of this round when a reinforcement joins', () => {

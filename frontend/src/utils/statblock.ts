@@ -1,6 +1,15 @@
 import { CombatStatblock, StatblockAbilityEntry } from '../types/combat';
 import { CatalogMonster } from '../types/bestiary';
 
+export const ABILITY_META = [
+  { key: 'str', label: 'СИЛ' },
+  { key: 'dex', label: 'ЛОВ' },
+  { key: 'con', label: 'ТЕЛ' },
+  { key: 'int', label: 'ИНТ' },
+  { key: 'wis', label: 'МУД' },
+  { key: 'cha', label: 'ХАР' },
+] as const;
+
 export interface ParsedActionSection {
   id: 'actions' | 'bonusActions' | 'reactions' | 'legendaryActions' | 'traits';
   title: string;

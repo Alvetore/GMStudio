@@ -1,5 +1,7 @@
-import React from 'react';
-import { Music, Square } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Mic, Music, Square } from 'lucide-react';
+import type { ISoundEngine } from '../../audio/SoundEngine';
+import type { Preset } from '../../types';
 
 interface Props {
   activeCount: number;
@@ -65,3 +67,55 @@ export const CombatSoundtrack: React.FC<Props> = ({
     </div>
   );
 };
+
+interface GameSoundProps {
+  presets: Preset[];
+  current: Preset | null;
+  playing: boolean;
+  muted: boolean;
+  volume: number;
+  engine: ISoundEngine;
+  onApply: (preset: Preset) => void;
+  onStop: () => void;
+}
+
+export function GameSoundtrack({ presets, current, playing, muted, volume, engine, onApply, onStop }: GameSoundProps) {
+  const [speech, setSpeech] = useState(false);
+  useEffect(() => {
+    if (!speech) return;
+    engine.setSpeechMode?.(true);
+    return () => engine.setSpeechMode?.(false);
+  }, [engine, speech]);
+
+  return (
+    <section aria-label="Звуковые сцены" className="game-audio border-t border-slate-800 bg-slate-900">
+      <div className="flex items-center gap-2 text-xs text-slate-400 mb-1.5">
+        <Music size={14} className="shrink-0" />
+        <span className="truncate">{playing ? current?.name || 'Микшер' : 'Звуковая сцена'}</span>
+        <span className="ml-auto shrink-0" aria-live="polite">
+          {muted || !volume ? 'Без звука' : speech ? 'Приглушено' : `Громкость · ${Math.round(volume * 100)}%`}
+        </span>
+      </div>
+      <div className="flex items-center gap-1.5">
+        {presets.length ? (
+          <div className="flex flex-1 gap-1.5 overflow-x-auto">
+            {presets.map(preset => (
+              <button key={preset.id} aria-pressed={preset.id === current?.id} title={preset.name}
+                className="game-btn max-w-full flex-[1_0_auto]"
+                onClick={() => onApply(preset)}>
+                <span className="truncate">{preset.name}</span>
+              </button>
+            ))}
+          </div>
+        ) : <span className="flex-1 text-xs text-slate-400">Нет сохранённых сцен</span>}
+        <button className="game-btn shrink-0" aria-pressed={speech} aria-label="Приглушить музыку для речи"
+          onClick={() => setSpeech(!speech)}>
+          <Mic size={16} /> Речь
+        </button>
+        {playing && <button className="game-btn shrink-0 w-11" aria-label="Остановить музыку" onClick={onStop}>
+          <Square size={14} className="fill-current" />
+        </button>}
+      </div>
+    </section>
+  );
+}

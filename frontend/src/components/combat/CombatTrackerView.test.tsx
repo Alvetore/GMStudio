@@ -55,6 +55,52 @@ const hero: PartyMember = {
   initiativeModifier: 3,
 };
 
+describe('combat game mode', () => {
+  it('commits typing and re-sorting initiative as one undoable change', async () => {
+    const user = userEvent.setup();
+    const onUpdate = renderTracker(state({combatants: [
+      combatant({id: 'a', name: 'Огр', initiative: 14}),
+      combatant({id: 'b', name: 'Эльф', initiative: 4}),
+    ]}));
+    const field = screen.getByLabelText('Инициатива Эльф');
+    await user.clear(field);
+    await user.type(field, '21');
+    expect(onUpdate).not.toHaveBeenCalled();
+    await user.keyboard('{Enter}');
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(onUpdate.mock.calls[0][0].combatants[0]).toMatchObject({name: 'Эльф', initiative: 21});
+  });
+
+  it('previews per-target saves, protects the dialog and applies a single update', async () => {
+    const user = userEvent.setup();
+    const ogre = combatant({id: 'a', name: 'Огр', statblock: {savingThrows: 'Лов +20'}});
+    const goblin = combatant({id: 'b', name: 'Гоблин'});
+    const onUpdate = vi.fn();
+    const undo = vi.fn();
+    render(<CombatTrackerView gameMode history={{undo, redo: undefined, notice: ''}}
+      combatState={state({isActive: true, combatants: [ogre, goblin]})}
+      onUpdateCombatState={onUpdate} party={[]} templates={[]} encounters={[]} />);
+    await user.click(screen.getByRole('button', {name: /^Огр,/}));
+    await user.click(screen.getByRole('button', {name: /^Гоблин,/}));
+    await user.click(screen.getByRole('button', {name: 'Спасброски'}));
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.keyDown(document, {code: 'KeyZ', ctrlKey: true});
+    expect(undo).not.toHaveBeenCalled();
+    expect(dialog.getByText('d20 за всех')).toBeDisabled();
+    await user.type(dialog.getByLabelText('Бонус · Гоблин'), '-10');
+    await user.click(dialog.getByText('d20 за всех'));
+    expect(dialog.getByLabelText('Половина урона · Огр')).toBeChecked();
+    expect(dialog.getByLabelText('Половина урона · Гоблин')).not.toBeChecked();
+    expect(dialog.getByText('10 → 7 HP')).toBeInTheDocument();
+    expect(onUpdate).not.toHaveBeenCalled();
+    await user.click(dialog.getByText('Применить урон'));
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    const result = onUpdate.mock.calls[0][0] as ActiveCombatState;
+    expect(result.combatants.map(c => c.hp.current)).toEqual([7, 4]);
+    expect(result.log[0].message).toContain('ЛОВ СЛ 15');
+  });
+});
+
 describe('CombatTrackerView turn handling', () => {
   it('clears delay markers when combat is reset to preparation', async () => {
     const user = userEvent.setup();

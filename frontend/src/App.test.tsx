@@ -25,6 +25,7 @@ const mockSoundEngine = vi.hoisted<ISoundEngine>(() => ({
   getMasterMuted: () => false,
   isHostConnected: () => true,
   toggleMasterMute: () => false,
+  setSpeechMode: vi.fn(),
   stopAll: vi.fn(),
   playAll: vi.fn(),
   applyPreset: vi.fn(),
@@ -60,6 +61,11 @@ describe('App integration', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input);
+        if (url.includes('/api/presets')) {
+          return {
+            ok: true, json: async () => [{ id: 'real', name: 'Таверна', slots: [{slotIndex: 2, active: true}] }],
+          } as Response;
+        }
         if (url.includes('/api/info')) {
           return {
             ok: true,
@@ -142,6 +148,53 @@ describe('App integration', () => {
     expect(document.body.style.overflow).toBe('');
   });
 
+  it('starts in game mode on phones, restores party HP and leaves the mixer alone on undo', async () => {
+    vi.stubGlobal('innerWidth', 374);
+    const user = userEvent.setup();
+    const saved = () => JSON.parse(localStorage.getItem('dnd_init_combat_v1')!);
+    const stop = vi.mocked(mockSoundEngine.stopAll).mockClear();
+    render(<App />);
+    await openHeaderTab(user, /^Бой/);
+    await user.click(await screen.findByRole('button', { name: /\+ Партия/ }));
+    await user.click(await screen.findByRole('button', { name: /Добавить всех/ }));
+    await user.click(await screen.findByRole('button', { name: /НАЧАТЬ БОЙ/ }));
+    const game = within(await screen.findByRole('region', {name: 'Режим игры'}));
+    const rows = game.getAllByRole('button', { name: /инициатива/ });
+    const before = saved();
+    act(() => { rows[0].click(); rows[1].click(); });
+    await user.click(game.getByText('Урон'));
+    const hit = saved();
+    for (const i of [0, 1]) {
+      expect(getPartyHp(before.combatants[i].name)).toBe(before.combatants[i].hp.current - 6);
+    }
+    expect(hit.log).toHaveLength(before.log.length + 1);
+    await user.click(game.getByText('Речь'));
+    expect(mockSoundEngine.setSpeechMode).toHaveBeenLastCalledWith(true);
+    const apply = vi.mocked(mockSoundEngine.applyPreset).mockClear();
+    await user.click(game.getByText('Таверна'));
+    expect(apply).toHaveBeenCalledWith([{slotIndex: 2, active: true}], 1.5, []);
+    fireEvent.keyDown(game.getByLabelText('Количество HP'), {code: 'KeyZ', ctrlKey: true});
+    expect(saved()).toEqual(hit);
+    fireEvent.keyDown(document, {code: 'KeyZ', ctrlKey: true});
+    expect(saved()).toEqual(before);
+    expect(getPartyHp(before.combatants[0].name)).toBe(before.combatants[0].hp.current);
+    fireEvent.keyDown(document, {code: 'KeyZ', ctrlKey: true, shiftKey: true});
+    expect(saved()).toEqual(hit);
+    await user.click(game.getByText('След. ход'));
+    expect(game.getByText('Урон')).toBeDisabled();
+    await user.click(game.getByLabelText('Отменить действие'));
+    expect(saved()).toEqual(hit);
+    expect(mockSoundEngine.setSpeechMode).toHaveBeenLastCalledWith(true);
+    expect(stop).not.toHaveBeenCalled();
+    expect(apply).toHaveBeenCalledTimes(1);
+    await user.click(game.getByLabelText('Полный вид'));
+    expect(mockSoundEngine.setSpeechMode).toHaveBeenLastCalledWith(false);
+    await user.click(screen.getAllByRole('button', { name: '-5' })[0]);
+    expect(screen.getByLabelText('Повторить действие')).toBeDisabled();
+    act(() => window.dispatchEvent(new StorageEvent('storage', {key: 'dnd_init_combat_v1'})));
+    expect(screen.getByLabelText('Отменить действие')).toBeDisabled();
+  });
+
   it('synchronizes party HP with the active combatant', async () => {
     const user = userEvent.setup();
     render(<App />);
@@ -189,6 +242,10 @@ describe('App integration', () => {
       expect(added).toBeDefined();
       expect(added.initiative).toBeGreaterThan(added.initiativeModifier);
     });
+    await user.click(await screen.findByLabelText('Отменить действие'));
+    expect(JSON.parse(localStorage.getItem('dnd_init_combat_v1')!)).toEqual(before);
+    fireEvent.keyDown(document, {code: 'KeyY', ctrlKey: true});
+    expect(JSON.parse(localStorage.getItem('dnd_init_combat_v1')!).combatants.length).toBe(before.combatants.length + 1);
   });
 
   it('applies data changes coming from another tab', async () => {

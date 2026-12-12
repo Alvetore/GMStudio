@@ -50,6 +50,8 @@ export interface ISoundEngine {
   getMasterMuted(): boolean;
   isHostConnected(): boolean;
   toggleMasterMute(): boolean;
+  /** Local GM only. The remote mixer continues to control the master level. */
+  setSpeechMode?(enabled: boolean): void;
   stopAll(fadeOutSec?: number): void;
   playAll(): void;
   applyPreset(
@@ -339,6 +341,7 @@ class ChannelSlot {
 export class SoundEngine implements ISoundEngine {
   private ctx: AudioContext;
   private masterGain: GainNode;
+  private speechGain: GainNode;
   private slots: ChannelSlot[] = [];
   private totalChannels: number = 16;
   private masterVolume: number = 0.8;
@@ -355,7 +358,9 @@ export class SoundEngine implements ISoundEngine {
 
     this.masterGain = this.ctx.createGain();
     this.masterGain.gain.setValueAtTime(this.masterVolume, this.ctx.currentTime);
-    this.masterGain.connect(this.ctx.destination);
+    this.speechGain = this.ctx.createGain();
+    this.masterGain.connect(this.speechGain);
+    this.speechGain.connect(this.ctx.destination);
 
     for (let i = 0; i < this.totalChannels; i++) {
       const slot = new ChannelSlot(i, this.ctx, this.masterGain);
@@ -534,6 +539,15 @@ export class SoundEngine implements ISoundEngine {
 
   isHostConnected(): boolean {
     return true;
+  }
+
+  setSpeechMode(enabled: boolean) {
+    const now = this.ctx.currentTime;
+    const gain = this.speechGain.gain;
+    const current = gain.value;
+    gain.cancelScheduledValues(now);
+    gain.setValueAtTime(current, now);
+    gain.linearRampToValueAtTime(enabled ? 0.3 : 1, now + 0.25);
   }
 
   toggleMasterMute() {

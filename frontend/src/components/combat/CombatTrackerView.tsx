@@ -27,6 +27,9 @@ import {
   buildStartCombat,
   makeLogId,
 } from '../../utils/turnEngine';
+import { adjustHp } from '../../utils/combatHp';
+import type { CombatHistoryControls } from '../../utils/useCombatHistory';
+import { CombatGameView, HistoryButtons } from './CombatGameView';
 import { NumericInput } from '../common/NumericInput';
 import { CombatantStatblockModal, CombatantStatblockPanel } from './CombatantStatblockPanel';
 import { ConditionPickerModal } from './ConditionPickerModal';
@@ -69,6 +72,10 @@ interface Props {
   encounters: Encounter[];
   /** Rendered on its own line of the top bar: the "now playing" control. */
   soundtrack?: React.ReactNode;
+  history?: CombatHistoryControls;
+  gameMode?: boolean;
+  onGameModeChange?: (active: boolean) => void;
+  onOpenDice?: () => void;
 }
 
 function createInitialCombatState(): ActiveCombatState {
@@ -99,7 +106,7 @@ export const CombatTrackerView: React.FC<Props> = ({
   party,
   templates,
   encounters,
-  soundtrack,
+  soundtrack, history, gameMode, onGameModeChange, onOpenDice,
 }) => {
   const combatants = combatState?.combatants ?? [];
   // Modal states
@@ -143,22 +150,25 @@ export const CombatTrackerView: React.FC<Props> = ({
     isActive: Boolean(combatState?.isActive),
     isModalOpen: isAnyModalOpen,
     onAdvanceTurn: () => {},
+    history,
   });
 
+  spaceStateRef.current.history = history;
   spaceStateRef.current.isActive = Boolean(combatState?.isActive);
   spaceStateRef.current.isModalOpen = isAnyModalOpen;
   spaceStateRef.current.onAdvanceTurn = () => {
     if (combatState) onUpdateCombatState(applyNextTurn(combatState));
   };
 
-  // Spacebar shortcut to advance turn
+  // Mounted only on the combat tab. Leave native editing shortcuts alone.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (!target) return;
       // Don't trigger if the user is typing or activating an interactive control.
       if (
-        ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON', 'A'].includes(target.tagName) ||
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) ||
+        e.defaultPrevented || e.isComposing ||
         target.isContentEditable ||
         Boolean(target.closest?.('[role="dialog"]')) ||
         Boolean(document.querySelector('[role="dialog"]')) ||
@@ -167,6 +177,19 @@ export const CombatTrackerView: React.FC<Props> = ({
         return;
       }
 
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const key = e.code || e.key.toLowerCase();
+        const isZ = key === 'KeyZ' || key === 'z';
+        if (!isZ && key !== 'KeyY' && key !== 'y') return;
+        const controls = spaceStateRef.current.history;
+        const action = isZ && !e.shiftKey ? controls?.undo : controls?.redo;
+        if (action) {
+          e.preventDefault();
+          if (!e.repeat) action();
+        }
+        return;
+      }
+      if (target.closest?.('button, a')) return;
       if (e.code === 'Space' && spaceStateRef.current.isActive) {
         e.preventDefault();
         spaceStateRef.current.onAdvanceTurn();
@@ -514,19 +537,7 @@ export const CombatTrackerView: React.FC<Props> = ({
   };
 
   const handleQuickInlineDamage = (combatant: Combatant, damage: number) => {
-    let remaining = damage;
-    let newTemp = combatant.hp.temp;
-    let newHp = combatant.hp.current;
-    if (newTemp > 0) {
-      if (remaining >= newTemp) {
-        remaining -= newTemp;
-        newTemp = 0;
-      } else {
-        newTemp -= remaining;
-        remaining = 0;
-      }
-    }
-    newHp = Math.max(0, newHp - remaining);
+    const { current: newHp, temp: newTemp } = adjustHp(combatant.hp, -damage);
     handleApplyHpChange(
       combatant.id,
       newHp,
@@ -537,7 +548,7 @@ export const CombatTrackerView: React.FC<Props> = ({
   };
 
   const handleQuickInlineHeal = (combatant: Combatant, heal: number) => {
-    const newHp = Math.min(combatant.hp.max, combatant.hp.current + heal);
+    const { current: newHp } = adjustHp(combatant.hp, heal);
     handleApplyHpChange(
       combatant.id,
       newHp,
@@ -664,8 +675,98 @@ export const CombatTrackerView: React.FC<Props> = ({
     }
   };
 
+  const inspector = showDesktopInspector && inspectedCombatant && (
+    <aside className={gameMode ? 'hidden lg:block min-w-0 max-h-[100dvh] overflow-y-auto' : 'hidden lg:block lg:sticky lg:top-28 min-w-0'}>
+      <CombatantStatblockPanel
+        combatant={inspectedCombatant}
+        linkedTemplate={inspectedTemplate}
+        isActiveTurn={currentActive?.id === inspectedCombatant.id}
+        onLogRoll={handleLogStatblockRoll}
+        onAdjustHp={setHpModalCombatant}
+        onAddCondition={setConditionModalCombatant}
+        onClose={() => setPanelPreference(false)}
+      />
+    </aside>
+  );
+  const journal = combatState && showLog && (
+    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl space-y-2 mt-4 animate-in fade-in">
+      <div className="flex items-center justify-between pb-2 border-b border-slate-800">
+        <span className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5">
+          <Scroll className="w-4 h-4 text-amber-400" /> Журнал боевых событий
+        </span>
+        <button
+          onClick={() =>
+            combatState && onUpdateCombatState({ ...combatState, log: [] })
+          }
+          className="text-[11px] text-slate-500 hover:text-red-400"
+        >
+          Очистить журнал
+        </button>
+      </div>
+
+      <div className="max-h-48 overflow-y-auto space-y-1 pr-1 font-mono text-xs">
+        {combatState.log.length === 0 ? (
+          <div className="text-slate-500 text-center py-4">Журнал пока пуст</div>
+        ) : (
+          combatState.log.map((entry) => (
+            <div
+              key={entry.id}
+              className="p-1.5 rounded bg-slate-950/60 border border-slate-800/60 flex items-start gap-2"
+            >
+              <span className="text-slate-500 text-[10px] shrink-0 mt-0.5">
+                [{entry.timestamp}]
+              </span>
+              <span
+                className={
+                  entry.type === 'round'
+                    ? 'text-amber-400 font-bold'
+                    : entry.type === 'damage'
+                    ? 'text-red-300'
+                    : entry.type === 'heal'
+                    ? 'text-emerald-300'
+                    : entry.type === 'condition'
+                    ? 'text-purple-300'
+                    : entry.type === 'roll'
+                    ? 'text-cyan-300'
+                    : 'text-slate-300'
+                }
+              >
+                {entry.message}
+              </span>
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+
   return (
-    <div className="space-y-5">
+    <div className={gameMode ? '' : 'space-y-5'}>
+      {gameMode && combatState?.isActive ? (
+        <div className={inspector ? 'grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_400px] gap-4 items-start' : ''}>
+          <CombatGameView
+            state={combatState}
+            history={history}
+            soundtrack={soundtrack}
+            journal={journal}
+            onUpdate={onUpdateCombatState}
+            onExit={() => onGameModeChange?.(false)}
+            onNext={handleNextTurn}
+            onDice={onOpenDice}
+            onToggleLog={() => setShowLog(!showLog)}
+            onHp={setHpModalCombatant}
+            onCondition={setConditionModalCombatant}
+            onRemoveCondition={handleRemoveCondition}
+            onStatblock={openCombatantStatblock}
+            onEdit={setEditingCombatant}
+            onDelay={handleToggleDelay}
+            onAdd={() => setIsAddCombatantOpen(true)}
+            onRemove={handleRemoveCombatant}
+          />
+          {inspector}
+        </div>
+      ) : (
+      <>
       {/* Top Bar. Line 1 is laid out like every other tab (title, then
           actions); the soundtrack takes line 2 of the same card. Rows wrap
           whole buttons, so nothing is squeezed at narrow widths. */}
@@ -694,6 +795,12 @@ export const CombatTrackerView: React.FC<Props> = ({
 
         {/* Quick Top Actions */}
         <div className="ml-auto flex flex-wrap items-center gap-2">
+          {combatState?.isActive && onGameModeChange && (
+            <button onClick={() => onGameModeChange(true)} className="trk-btn border-amber-500/50 bg-amber-500/15 text-amber-300">
+              <Swords size={16} /> Режим игры
+            </button>
+          )}
+          {history && (history.undo || history.redo || combatState?.isActive) && <HistoryButtons history={history} />}
           <button
             onClick={() => setIsPartyModalOpen(true)}
             className="trk-btn border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200"
@@ -870,15 +977,10 @@ export const CombatTrackerView: React.FC<Props> = ({
                     <span className="text-xs text-slate-400 font-semibold hidden sm:inline">Иниц:</span>
                     <NumericInput
                       value={c.initiative}
+                      commitOnBlur
                       onChange={(nextInit) =>
-                        handleUpdateCombatant(c.id, { initiative: nextInit }, false)
+                        handleUpdateCombatant(c.id, { initiative: nextInit }, true)
                       }
-                      onBlur={() => handleSortByInitiative()}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          (e.target as HTMLInputElement).blur();
-                        }
-                      }}
                       aria-label={`Инициатива ${c.name}`}
                       className="w-10 sm:w-12 bg-transparent text-center font-bold text-white text-sm focus:outline-none focus:text-amber-400"
                     />
@@ -1427,74 +1529,15 @@ export const CombatTrackerView: React.FC<Props> = ({
             })}
           </div>
 
-          {showDesktopInspector && inspectedCombatant && (
-            <aside className="hidden lg:block lg:sticky lg:top-28 min-w-0">
-              <CombatantStatblockPanel
-                combatant={inspectedCombatant}
-                linkedTemplate={inspectedTemplate}
-                isActiveTurn={currentActive?.id === inspectedCombatant.id}
-                onLogRoll={handleLogStatblockRoll}
-                onAdjustHp={setHpModalCombatant}
-                onAddCondition={setConditionModalCombatant}
-                onClose={() => setPanelPreference(false)}
-              />
-            </aside>
-          )}
+          {inspector}
           </div>
 
           {/* Combat Log Drawer */}
-          {showLog && (
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl space-y-2 mt-4 animate-in fade-in">
-              <div className="flex items-center justify-between pb-2 border-b border-slate-800">
-                <span className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5">
-                  <Scroll className="w-4 h-4 text-amber-400" /> Журнал боевых событий
-                </span>
-                <button
-                  onClick={() =>
-                    combatState && onUpdateCombatState({ ...combatState, log: [] })
-                  }
-                  className="text-[11px] text-slate-500 hover:text-red-400"
-                >
-                  Очистить журнал
-                </button>
-              </div>
-
-              <div className="max-h-48 overflow-y-auto space-y-1 pr-1 font-mono text-xs">
-                {combatState.log.length === 0 ? (
-                  <div className="text-slate-500 text-center py-4">Журнал пока пуст</div>
-                ) : (
-                  combatState.log.map((entry) => (
-                    <div
-                      key={entry.id}
-                      className="p-1.5 rounded bg-slate-950/60 border border-slate-800/60 flex items-start gap-2"
-                    >
-                      <span className="text-slate-500 text-[10px] shrink-0 mt-0.5">
-                        [{entry.timestamp}]
-                      </span>
-                      <span
-                        className={
-                          entry.type === 'round'
-                            ? 'text-amber-400 font-bold'
-                            : entry.type === 'damage'
-                            ? 'text-red-300'
-                            : entry.type === 'heal'
-                            ? 'text-emerald-300'
-                            : entry.type === 'condition'
-                            ? 'text-purple-300'
-                            : entry.type === 'roll'
-                            ? 'text-cyan-300'
-                            : 'text-slate-300'
-                        }
-                      >
-                        {entry.message}
-                      </span>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-          )}
+          {journal}
         </div>
+      )}
+
+      </>
       )}
 
       {/* Modals */}

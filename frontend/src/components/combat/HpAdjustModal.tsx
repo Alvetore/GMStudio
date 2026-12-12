@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Combatant, CombatLogEntry } from '../../types/combat';
 import { useDialogAccessibility } from '../../utils/useDialogAccessibility';
+import { adjustHp } from '../../utils/combatHp';
 import { X, Heart, Plus, Minus, Check } from 'lucide-react';
 
 interface Props {
@@ -51,21 +52,7 @@ export const HpAdjustModal: React.FC<Props> = ({
     if (isNaN(parsed) || parsed <= 0) return;
 
     const actualDmg = Math.floor(parsed * mult);
-    let remainingDmg = actualDmg;
-    let newTemp = tempHp;
-    let newHp = currentHp;
-
-    if (newTemp > 0) {
-      if (remainingDmg >= newTemp) {
-        remainingDmg -= newTemp;
-        newTemp = 0;
-      } else {
-        newTemp -= remainingDmg;
-        remainingDmg = 0;
-      }
-    }
-
-    newHp = Math.max(0, newHp - remainingDmg);
+    const { current: newHp, temp: newTemp } = adjustHp(combatant.hp, -actualDmg);
     const multText = mult === 0.5 ? ' (половина урона)' : mult === 2 ? ' (крит x2)' : '';
     const logMsg = `${combatant.name} получил ${actualDmg} урона${multText}. HP: ${newHp}/${maxHp}`;
 
@@ -77,7 +64,7 @@ export const HpAdjustModal: React.FC<Props> = ({
     const parsed = parseInt(amount, 10);
     if (isNaN(parsed) || parsed <= 0) return;
 
-    const newHp = Math.min(maxHp, currentHp + parsed);
+    const { current: newHp } = adjustHp(combatant.hp, parsed);
     const actualHealed = newHp - currentHp;
     const logMsg = `${combatant.name} восстановил ${actualHealed} HP. HP: ${newHp}/${maxHp}`;
 
@@ -95,28 +82,13 @@ export const HpAdjustModal: React.FC<Props> = ({
   };
 
   const handleQuickDelta = (delta: number) => {
+    const { current: newHp, temp: newTemp } = adjustHp(combatant.hp, delta);
     if (delta < 0) {
-      let remainingDmg = Math.abs(delta);
-      let newTemp = tempHp;
-      let newHp = currentHp;
-
-      if (newTemp > 0) {
-        if (remainingDmg >= newTemp) {
-          remainingDmg -= newTemp;
-          newTemp = 0;
-        } else {
-          newTemp -= remainingDmg;
-          remainingDmg = 0;
-        }
-      }
-
-      newHp = Math.max(0, newHp - remainingDmg);
       const logMsg = `${combatant.name} получил ${Math.abs(delta)} урона. HP: ${newHp}/${maxHp}`;
       onApplyHpChange(combatant.id, newHp, newTemp, logMsg, 'damage');
 
       setLastDeltaMessage({ text: `-${Math.abs(delta)} HP`, isNegative: true });
     } else {
-      const newHp = Math.min(maxHp, currentHp + delta);
       const actualHealed = newHp - currentHp;
       const logMsg = `${combatant.name} восстановил ${actualHealed} HP. HP: ${newHp}/${maxHp}`;
       onApplyHpChange(combatant.id, newHp, tempHp, logMsg, 'heal');

@@ -7,6 +7,8 @@ interface NumericInputProps
   min?: number;
   max?: number;
   fallback?: number;
+  /** Group typing, arrows and final normalization into one edit. */
+  commitOnBlur?: boolean;
 }
 
 function clampValue(num: number, min?: number, max?: number): number {
@@ -26,6 +28,7 @@ export const NumericInput: React.FC<NumericInputProps> = ({
   min,
   max,
   fallback,
+  commitOnBlur = false,
   onBlur,
   onKeyDown,
   ...rest
@@ -71,7 +74,7 @@ export const NumericInput: React.FC<NumericInputProps> = ({
 
         setDraft(nextRaw);
         const trimmed = nextRaw.trim();
-        if (/^-?\d+$/.test(trimmed)) {
+        if (!commitOnBlur && /^-?\d+$/.test(trimmed)) {
           const parsed = parseInt(trimmed, 10);
           if (Number.isFinite(parsed)) {
             onChange(clampValue(parsed, min, max));
@@ -90,9 +93,10 @@ export const NumericInput: React.FC<NumericInputProps> = ({
           const base = Number.isFinite(current) ? current : value;
           const next = clampValue(base + (e.key === 'ArrowUp' ? 1 : -1), min, max);
           setDraft(String(next));
-          onChange(next);
+          if (!commitOnBlur) onChange(next);
         } else if (e.key === 'Enter') {
-          commitDraft();
+          if (commitOnBlur) e.currentTarget.blur();
+          else commitDraft();
         }
         onKeyDown?.(e);
       }}

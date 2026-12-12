@@ -13,7 +13,7 @@ import { DataManagementModal } from './components/common/DataManagementModal';
 import { ThemePickerModal } from './components/common/ThemePickerModal';
 import { getSoundEngine, ChannelState } from './audio/SoundEngine';
 import { getClientRole } from './audio/clientRole';
-import { apiFetch } from './audio/androidBridge';
+import { apiFetch, isAndroidLocalMode } from './audio/androidBridge';
 import { useRemoteHostBridge } from './audio/useRemoteHostBridge';
 import { AudioTrack, Preset, PresetSlot, AppInfo } from './types';
 import {
@@ -35,10 +35,11 @@ import {
 import { syncPartyHpWithCombat, syncCombatHpWithMember } from './utils/partySync';
 import { cloneStatblock } from './utils/statblock';
 import { makeLogId } from './utils/turnEngine';
+import { useCombatHistory } from './utils/useCombatHistory';
 import { isPreset } from './utils/presetValidation';
-import { resolveEncounterSound, shouldAutoPlayEncounterSound } from './utils/encounterSound';
+import { ENCOUNTER_SOUND_CROSSFADE_DEFAULT, resolveEncounterSound, shouldAutoPlayEncounterSound } from './utils/encounterSound';
 import { AddToCombatOptions } from './components/combat/AddToCombatModal';
-import { CombatSoundtrack } from './components/combat/CombatSoundtrack';
+import { CombatSoundtrack, GameSoundtrack } from './components/combat/CombatSoundtrack';
 import { THEMES, ThemeId } from './types/theme';
 
 // Combat views are heavy (the bestiary chunk alone is megabytes), so they
@@ -109,9 +110,8 @@ export const App: React.FC = () => {
   const [isMobileModalOpen, setIsMobileModalOpen] = useState(false);
   const [selectedSlotForAssign, setSelectedSlotForAssign] = useState<number | null>(null);
 
-  // Name of the preset applied last (encounter autoplay or manual apply) —
-  // shown in the combat tab sound chip.
-  const [lastAppliedPresetName, setLastAppliedPresetName] = useState<string | null>(null);
+  // Use the ID for selection even when two presets share a name.
+  const [lastPreset, setLastPreset] = useState<Preset | null>(null);
 
   // Global Drag & Drop audio state
   const [isDraggingFile, setIsDraggingFile] = useState(false);
@@ -363,7 +363,7 @@ export const App: React.FC = () => {
   // Preset execution with crossfade
   const handleApplyPreset = (preset: Preset, crossfadeSec: number) => {
     engine.applyPreset(preset.slots, crossfadeSec, library);
-    setLastAppliedPresetName(preset.name);
+    setLastPreset(preset);
   };
 
   useRemoteHostBridge({
@@ -379,6 +379,14 @@ export const App: React.FC = () => {
   const [party, setParty] = useState<PartyMember[]>([]);
   const [encounters, setEncounters] = useState<Encounter[]>([]);
   const [combatState, setCombatState] = useState<ActiveCombatState | null>(null);
+  const [gameMode, setGameMode] = useState(false);
+
+  const saveCombat = (state: ActiveCombatState | null, synced: PartyMember[] | null) => {
+    setCombatState(state);
+    Storage.saveCombatState(state);
+    if (synced) handleSaveParty(synced);
+  };
+  const { record, clearHistory, controls } = useCombatHistory(combatState, party, saveCombat);
 
   // Theme state (applies to the combat tab container only — the sound half
   // keeps its obsidian & gold look)
@@ -425,11 +433,13 @@ export const App: React.FC = () => {
   // Load initial data (host only: a remote sound console has its own
   // localStorage that belongs to the phone, not the GM's machine)
   const loadAllData = useCallback(() => {
+    clearHistory();
+    setGameMode(false);
     setTemplates(Storage.getTemplates());
     setParty(Storage.getParty());
     setEncounters(Storage.getEncounters());
     setCombatState(Storage.getCombatState());
-  }, []);
+  }, [clearHistory]);
 
   useEffect(() => {
     if (!isRemote) {
@@ -450,6 +460,7 @@ export const App: React.FC = () => {
       }
 
       if (isRemote) return;
+      if (event.key === STORAGE_KEYS.PARTY || event.key === STORAGE_KEYS.COMBAT) clearHistory();
       switch (event.key) {
         case STORAGE_KEYS.TEMPLATES: setTemplates(Storage.getTemplates()); break;
         case STORAGE_KEYS.PARTY: setParty(Storage.getParty()); break;
@@ -461,7 +472,7 @@ export const App: React.FC = () => {
 
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
-  }, [isRemote]);
+  }, [isRemote, clearHistory]);
 
   // Sync to Storage on changes
   const handleSaveTemplates = (newTemplates: CreatureTemplate[]) => {
@@ -483,30 +494,29 @@ export const App: React.FC = () => {
     newState: ActiveCombatState | null,
     options?: { partyOverride?: PartyMember[]; preparingEncounter?: boolean }
   ) => {
+    if (newState === combatState) return;
     // Keep the journal bounded: every HP click rewrites the whole combat state to localStorage.
     const normalizedState = newState
       ? { ...newState, log: newState.log.slice(0, 200) }
       : null;
-    setCombatState(normalizedState);
-    Storage.saveCombatState(normalizedState);
-
-    // A party member's card follows the HP of its combatant instances.
-    // Computed outside setParty: state updaters must stay pure (StrictMode
-    // invokes them twice). Callers updating party in the same turn (e.g. long
-    // rest) pass `partyOverride` so out-of-combat members aren't reverted.
-    if (normalizedState) {
-      const partyBase = options?.partyOverride ?? party;
-      const updatedParty = syncPartyHpWithCombat(partyBase, normalizedState.combatants);
-      if (updatedParty) {
-        Storage.saveParty(updatedParty);
-        setParty(updatedParty);
-      }
+    const synced = normalizedState
+      ? syncPartyHpWithCombat(options?.partyOverride ?? party, normalizedState.combatants)
+      : null;
+    const starting = normalizedState?.isActive && !combatState?.isActive;
+    // Removing the final participant remains undoable. Reset retains the roster.
+    const resetting = combatState?.isActive && !normalizedState?.isActive && !!normalizedState?.combatants.length;
+    if (starting || resetting || !normalizedState || options?.preparingEncounter || options?.partyOverride) {
+      clearHistory();
+      if (!options?.partyOverride) setGameMode(!!starting && (isAndroidLocalMode() || window.innerWidth < 768));
+    } else {
+      record(normalizedState, synced);
     }
+    saveCombat(normalizedState, synced);
 
     // Reset retains participants. Replacing the encounter owns its own music.
     if (combatState?.isActive && !normalizedState?.isActive && !options?.preparingEncounter && stopOnCombatEnd) {
       engine.stopAll(1.5);
-      setLastAppliedPresetName(null);
+      setLastPreset(null);
     }
   };
 
@@ -706,7 +716,7 @@ export const App: React.FC = () => {
         return;
       }
       engine.applyPreset(preset.slots, crossfadeSec, library);
-      setLastAppliedPresetName(preset.name);
+      setLastPreset(preset);
     },
     [engine, library, presets, showInfoToast]
   );
@@ -795,7 +805,7 @@ export const App: React.FC = () => {
 
     if (autoplaySound) {
       engine.applyPreset(soundPreset!.slots, crossfadeSec, library);
-      setLastAppliedPresetName(soundPreset!.name);
+      setLastPreset(soundPreset);
     }
 
     setActiveTab('combat');
@@ -1021,6 +1031,11 @@ export const App: React.FC = () => {
   const activeCount = channels.filter((c) => c.isPlaying).length;
   const showCombatTabs = !isRemote;
   const isCombatTab = activeTab === 'combat';
+  const inGame = isCombatTab && !!combatState?.isActive && gameMode && showCombatTabs;
+  const stopMusic = () => {
+    engine.stopAll(1.2);
+    setLastPreset(null);
+  };
   // Tracker tabs render modals, and the entrance animation transforms this
   // wrapper: a transformed ancestor turns the modals' "fixed" overlays into
   // ones bound to the tab content and traps them below the sticky header.
@@ -1084,7 +1099,7 @@ export const App: React.FC = () => {
       )}
 
       {/* Header with Navigation and Master Controls */}
-      <Header
+      {!inGame && <Header
         masterVolume={masterVolume}
         isMasterMuted={isMasterMuted}
         onMasterVolumeChange={handleMasterVolumeChange}
@@ -1105,7 +1120,7 @@ export const App: React.FC = () => {
         onOpenDiceRoller={() => setIsDiceOpen(true)}
         onOpenDataModal={() => setIsDataModalOpen(true)}
         onOpenThemeModal={() => setIsThemeOpen(true)}
-      />
+      />}
 
       {isRemote && !hostConnected && (
         <div className="bg-amber-500/15 border-b border-amber-500/40 text-amber-300 text-xs text-center py-2 px-4">
@@ -1148,7 +1163,7 @@ export const App: React.FC = () => {
         {/* Main Content View. Phones get a two-line bottom navigation when the
             combat tabs are present, so clear it with a taller bottom padding. */}
         <main
-          className={`relative flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 md:pb-8 ${
+          className={inGame ? 'w-full max-w-7xl mx-auto' : `relative flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 md:pb-8 ${
             showCombatTabs ? 'pb-[6.75rem]' : 'pb-20'
           }`}
         >
@@ -1207,18 +1222,28 @@ export const App: React.FC = () => {
                   <CombatTrackerView
                     combatState={combatState}
                     onUpdateCombatState={handleUpdateCombatState}
+                    history={controls}
+                    gameMode={inGame}
+                    onGameModeChange={setGameMode}
+                    onOpenDice={() => setIsDiceOpen(true)}
                     party={party}
                     templates={templates}
                     encounters={encounters}
                     soundtrack={
-                      <CombatSoundtrack
+                      inGame ? <GameSoundtrack
+                        presets={presets}
+                        current={activeCount ? lastPreset : null}
+                        playing={activeCount > 0}
+                        muted={isMasterMuted}
+                        volume={masterVolume}
+                        engine={engine}
+                        onApply={(preset) => handleApplyPreset(preset, ENCOUNTER_SOUND_CROSSFADE_DEFAULT)}
+                        onStop={stopMusic}
+                      /> : <CombatSoundtrack
                         activeCount={activeCount}
-                        presetName={lastAppliedPresetName}
+                        presetName={lastPreset?.name ?? null}
                         stopOnEnd={stopOnCombatEnd}
-                        onStop={() => {
-                          engine.stopAll(1.2);
-                          setLastAppliedPresetName(null);
-                        }}
+                        onStop={stopMusic}
                         onStopOnEndChange={setStopOnCombatEnd}
                       />
                     }
@@ -1298,15 +1323,15 @@ export const App: React.FC = () => {
       </div>
 
       {/* Mobile Bottom Navigation (Visible on Android / Small screens) */}
-      <MobileNav
+      {!inGame && <MobileNav
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         activeCount={activeCount}
         showCombatTabs={showCombatTabs}
-      />
+      />}
 
       {/* Footer Info (Hidden on mobile to save space) */}
-      <footer className="relative z-10 hidden md:block border-t border-white/[0.06] py-4 px-4 text-xs text-slate-500 bg-[#0a0d14]/70 backdrop-blur">
+      {!inGame && <footer className="relative z-10 hidden md:block border-t border-white/[0.06] py-4 px-4 text-xs text-slate-500 bg-[#0a0d14]/70 backdrop-blur">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <span className="relative flex h-2 w-2">
@@ -1338,7 +1363,7 @@ export const App: React.FC = () => {
             ))}
           </div>
         </div>
-      </footer>
+      </footer>}
 
       {/* Modals */}
       <YoutubeModal

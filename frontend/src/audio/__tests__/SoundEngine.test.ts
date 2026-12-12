@@ -43,6 +43,25 @@ describe('local preset playback', () => {
     vi.unstubAllGlobals();
   });
 
+  it('ducks speech independently of mute, volume and playback', () => {
+    const master = engine['masterGain'].gain;
+    const speech = engine['speechGain'].gain;
+    const ramp = vi.spyOn(speech, 'linearRampToValueAtTime');
+    const masterRamp = vi.spyOn(master, 'linearRampToValueAtTime');
+    engine.setSpeechMode(true);
+    expect(ramp).toHaveBeenLastCalledWith(0.3, 0.25);
+    engine.toggleMasterMute();
+    engine.setMasterVolume(0.56);
+    engine.setSpeechMode(false);
+    expect(ramp).toHaveBeenLastCalledWith(1, 0.25);
+    expect(masterRamp).toHaveBeenLastCalledWith(0, 0.05);
+    expect(engine.getMasterMuted()).toBe(true);
+    expect(engine.getMasterVolume()).toBe(0.56);
+    expect(engine.getStates()[0].isPlaying).toBe(true);
+    engine.toggleMasterMute();
+    expect(masterRamp).toHaveBeenLastCalledWith(0.56, 0.05);
+  });
+
   it('keeps the playhead of a paused track when stopping the mixer', () => {
     engine.togglePlay(0);
     engine.seek(0, 12);

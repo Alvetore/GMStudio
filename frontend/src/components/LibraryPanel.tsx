@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { YoutubeIcon } from './Icons';
 import { getSoundEngine } from '../audio/SoundEngine';
-import { isAndroidLocalMode, scanAndroidTransfer } from '../audio/androidBridge';
+import { apiFetch, localApiUrl, isAndroidLocalMode, scanAndroidTransfer } from '../audio/androidBridge';
 
 interface LibraryPanelProps {
   library: AudioTrack[];
@@ -96,7 +96,7 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
       if (!previewAudioRef.current) {
         previewAudioRef.current = new Audio();
       }
-      previewAudioRef.current.src = `/api/audio/${encodeURIComponent(track.filename)}`;
+      previewAudioRef.current.src = localApiUrl(`/api/audio/${encodeURIComponent(track.filename)}`);
       previewAudioRef.current.play();
       previewAudioRef.current.onended = () => setPreviewTrackId(null);
       setPreviewTrackId(track.id);
@@ -120,7 +120,7 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
         formData.append('category', 'Local');
         formData.append('tags', 'upload,custom');
 
-        const res = await fetch('/api/upload', {
+        const res = await apiFetch('/api/upload', {
           method: 'POST',
           body: formData,
         });
@@ -150,7 +150,7 @@ export const LibraryPanel: React.FC<LibraryPanelProps> = ({
   const handleDeleteTrack = async (track: AudioTrack) => {
     if (window.confirm(`Удалить звук "${track.title}" из библиотеки?`)) {
       try {
-        const res = await fetch(`/api/library/${track.id}`, { method: 'DELETE' });
+        const res = await apiFetch(`/api/library/${track.id}`, { method: 'DELETE' });
         if (!res.ok) {
           throw new Error(`HTTP ${res.status}`);
         }

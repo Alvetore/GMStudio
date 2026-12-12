@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 import os
@@ -78,6 +79,11 @@ def test_token_query_sets_cookie_and_authorizes_api(client):
     library = client.get("/api/library")
     assert library.status_code == 200
     assert isinstance(library.json(), list)
+
+
+def test_api_version_matches_desktop_release(client):
+    package = json.loads((BACKEND_DIR.parent / "package.json").read_text(encoding="utf-8-sig"))
+    assert client.get("/api/info", headers=TOKEN_HEADERS).json()["version"] == package["version"]
 
 
 def test_token_header_authorizes_api(client):
@@ -224,6 +230,78 @@ def test_library_export_contains_audio_and_presets(client):
 
     client.delete(f"/api/presets/{preset.json()['id']}", headers=TOKEN_HEADERS)
     client.delete(f"/api/library/{track['id']}", headers=TOKEN_HEADERS)
+
+
+def test_initialize_presets_only_when_missing(monkeypatch, tmp_path):
+    path = tmp_path / "presets.json"
+    monkeypatch.setattr(backend, "PRESETS_FILE", path)
+    backend.init_default_presets()
+    assert backend.get_presets()
+    for existing in ("[]", "[{"):
+        path.write_text(existing, encoding="utf-8")
+        backend.init_default_presets()
+        assert path.read_text(encoding="utf-8") == existing
+
+
+@pytest.mark.parametrize("filename,attr,endpoint", [
+    ("presets.json", "PRESETS_FILE", "/api/presets"),
+    ("library.json", "METADATA_FILE", "/api/library"),
+])
+def test_unreadable_json_blocks_mutation(client, monkeypatch, tmp_path, filename, attr, endpoint):
+    path = tmp_path / filename
+    monkeypatch.setattr(backend, attr, path)
+    path.write_bytes(b'{"broken":')
+    assert client.get(endpoint, headers=TOKEN_HEADERS).status_code == 500
+    if attr == "PRESETS_FILE":
+        response = client.post(endpoint, headers=TOKEN_HEADERS, json={"name": "New", "slots": []})
+    else:
+        before = set(backend.LIBRARY_DIR.iterdir())
+        response = client.post("/api/upload", headers=TOKEN_HEADERS, files={"file": ("file.mp3", b"ID3")})
+        assert set(backend.LIBRARY_DIR.iterdir()) == before
+        assert not list(backend.INCOMING_DIR.iterdir())
+    assert response.status_code == 500
+    assert path.read_bytes() == b'{"broken":'
+
+
+def test_library_scan_during_upload_sees_only_complete_tracks():
+    before = backend.get_library()
+
+    class Upload:
+        filename = "race.mp3"
+        chunks = iter([b"ID3", b"music", b""])
+
+        async def read(self, size):
+            assert backend.get_library() == before
+            return next(self.chunks)
+
+    track = asyncio.run(backend.upload_audio(Upload(), "Local", "test"))
+    try:
+        assert backend.get_library() == before + [track]
+        assert (backend.LIBRARY_DIR / track["filename"]).read_bytes() == b"ID3music"
+    finally:
+        backend.delete_track(track["id"])
+
+
+def test_zip_yields_before_finishing_a_large_track(monkeypatch, tmp_path):
+    monkeypatch.setattr(backend, "LIBRARY_DIR", tmp_path)
+    monkeypatch.setattr(backend, "METADATA_FILE", tmp_path / "library.json")
+    audio = os.urandom(4 * 1024 * 1024)
+    (tmp_path / "large.mp3").write_bytes(audio)
+    sizes = []
+    drain = backend._ChunkedZipWriter.drain
+
+    def observe(writer):
+        sizes.append(sum(map(len, writer._chunks)))
+        yield from drain(writer)
+
+    monkeypatch.setattr(backend._ChunkedZipWriter, "drain", observe)
+
+    async def consume():
+        return b"".join([part async for part in backend.export_library().body_iterator])
+
+    with zipfile.ZipFile(io.BytesIO(asyncio.run(consume()))) as archive:
+        assert archive.read("audio/large.mp3") == audio
+    assert max(sizes) < len(audio) // 2
 
 
 def test_youtube_info_rejects_non_http_url(client):

@@ -30,6 +30,11 @@ export function sortCombatantsPreservingTurn(
 
   // 2. Perform stable sort
   const sortedCombatants = [...combatants].sort((a, b) => {
+    // Keep postponed turns at the end in their original delay order, even
+    // when reinforcements trigger a fresh initiative sort.
+    if (isActive && (a.isDelayed || b.isDelayed)) {
+      return Number(!!a.isDelayed) - Number(!!b.isDelayed);
+    }
     // Primary: initiative descending
     if (b.initiative !== a.initiative) {
       return b.initiative - a.initiative;

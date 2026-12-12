@@ -91,7 +91,11 @@ export const DataManagementModal: React.FC<Props> = ({ isOpen, onClose, onDataRe
 
   const handleResetToDefaults = () => {
     if (confirm('Сбросить базу к базовым шаблонам и энкаунтерам по умолчанию? Текущие данные будут заменены.')) {
-      Storage.resetToDefaults();
+      const result = Storage.resetToDefaults();
+      if (!result.success) {
+        setStatusMsg({ text: result.error || 'Не удалось сбросить данные', error: true });
+        return;
+      }
       setStatusMsg({ text: 'База сброшена к исходным данным!' });
       onDataReloaded();
     }

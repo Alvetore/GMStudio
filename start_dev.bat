@@ -66,7 +66,8 @@ if not defined PY_CMD (
     exit /b 1
 )
 
-:: One shared API token for the FastAPI backend and the Vite proxy.
+:: The launch URL carries the token. Vite never adds credentials.
+if not defined RPG_DATA_DIR set "RPG_DATA_DIR=%LOCALAPPDATA%\GMStudioDev\storage"
 for /f "usebackq delims=" %%T in (`!PY_CMD! -c "import secrets; print(secrets.token_urlsafe(32))"`) do set "RPG_API_TOKEN=%%T"
 if not defined RPG_API_TOKEN (
     echo [ОШИБКА] Не удалось сгенерировать API-токен.

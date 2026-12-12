@@ -18,24 +18,17 @@ export default defineConfig({
   },
   server: {
     port: 5173,
-    host: '0.0.0.0', // Allow access from Android phones/tablets on local Wi-Fi
+    host: 'localhost',
+    strictPort: true,
     proxy: {
       '/api': {
-        target: 'http://localhost:8000',
+        target: 'http://127.0.0.1:8000',
         changeOrigin: true,
-        headers: {
-          // The backend requires a token even for localhost. start_dev.bat
-          // generates one shared token for the backend and this proxy.
-          'X-RPG-Token': process.env.RPG_API_TOKEN || '',
-        },
       },
       '/ws': {
-        target: 'ws://localhost:8000',
+        target: 'ws://127.0.0.1:8000',
         ws: true,
         changeOrigin: true,
-        headers: {
-          'X-RPG-Token': process.env.RPG_API_TOKEN || '',
-        },
       }
     }
   },

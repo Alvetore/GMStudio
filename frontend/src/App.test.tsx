@@ -106,6 +106,21 @@ describe('App integration', () => {
     expect(await screen.findByText('Боевой стол пуст')).toBeInTheDocument();
   });
 
+  it.each([true, false])('respects stop on reset = %s when combatants remain', async (enabled) => {
+    const user = userEvent.setup();
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.mocked(mockSoundEngine.stopAll).mockClear();
+    localStorage.setItem('dnd_init_sound_stop_v1', String(enabled));
+    render(<App />);
+    await openHeaderTab(user, /^Бой/);
+    await user.click(await screen.findByRole('button', {name: /\+ Партия/}));
+    await user.click(await screen.findByRole('button', {name: /Добавить всех/}));
+    await user.click(await screen.findByRole('button', {name: /НАЧАТЬ БОЙ/}));
+    await user.click(screen.getByTitle('Сбросить бой к фазе подготовки'));
+    expect(mockSoundEngine.stopAll).toHaveBeenCalledTimes(enabled ? 1 : 0);
+    expect(JSON.parse(localStorage.getItem('dnd_init_combat_v1')!).combatants.length).toBeGreaterThan(0);
+  });
+
   it('opens a party modal with focus inside and closes it by Escape', async () => {
     const user = userEvent.setup();
     render(<App />);

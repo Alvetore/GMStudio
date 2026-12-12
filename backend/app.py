@@ -58,8 +58,10 @@ else:
 
 DATA_DIR = STORAGE_ROOT / "data"
 LIBRARY_DIR = STORAGE_ROOT / "audio_library"
+INCOMING_DIR = STORAGE_ROOT / ".incoming"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 LIBRARY_DIR.mkdir(parents=True, exist_ok=True)
+INCOMING_DIR.mkdir(parents=True, exist_ok=True)
 
 AUDIO_EXTENSIONS = {".mp3", ".wav", ".ogg", ".flac", ".m4a", ".webm", ".aac", ".opus"}
 MAX_UPLOAD_BYTES = int(os.environ.get("RPG_MAX_UPLOAD_MB", "500")) * 1024 * 1024
@@ -153,7 +155,7 @@ async def lifespan(_app: FastAPI):
         await playback_hub.close_all()
 
 
-app = FastAPI(title="GM Studio", version="2.0.0", lifespan=lifespan)
+app = FastAPI(title="GM Studio", version="2.0.1", lifespan=lifespan)
 
 def _request_token(request: Request) -> str:
     return (
@@ -413,13 +415,23 @@ def get_local_ip() -> str:
     return IP
 
 def load_json(file_path: Path, default_val: Any) -> Any:
-    if file_path.exists():
-        try:
-            with open(file_path, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception as e:
-            logger.error(f"Error reading {file_path}: {e}")
-    return default_val
+    try:
+        with file_path.open("r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, type(default_val)):
+            raise ValueError("Unexpected JSON root")
+        if file_path == METADATA_FILE and (
+            not isinstance(data.get("tracks"), list) or
+            any(not isinstance(t, dict) or not isinstance(t.get("filename"), str)
+                or not t["filename"] or not isinstance(t.get("id"), str) for t in data["tracks"])
+        ):
+            raise ValueError("Invalid tracks")
+        return data
+    except FileNotFoundError:
+        return default_val
+    except (OSError, ValueError) as exc:
+        logger.error("Error reading %s: %s", file_path, exc)
+        raise HTTPException(500, f"Не удалось прочитать {file_path.name}. Проверьте файл и права доступа.") from exc
 
 _JSON_WRITE_LOCK = threading.Lock()
 # Serializes read-modify-write cycles on metadata/presets. Without it an
@@ -493,8 +505,8 @@ def sync_library_with_disk():
             save_json(METADATA_FILE, data)
         return data
 
-# Initialize library on startup
-sync_library_with_disk()
+# Scan on the first library request. A broken index must not prevent startup
+# or be replaced by an automatically rebuilt index.
 
 def inspect_cookie_file(file_path: Path) -> Dict[str, Any]:
     """Analyzes cookies.txt to determine if authentic Google/YouTube session cookies are present."""
@@ -581,10 +593,9 @@ def inspect_cookie_file(file_path: Path) -> Dict[str, Any]:
         "auth_status": auth_status
     }
 
-# Initial presets if empty
+# An existing empty list is an intentional user choice.
 def init_default_presets():
-    presets = load_json(PRESETS_FILE, [])
-    if not presets:
+    if not PRESETS_FILE.exists():
         default_presets = [
             {
                 "id": "preset-forest-camp",
@@ -787,7 +798,7 @@ def get_info(request: Request):
     return {
         "status": "online",
         "app": "GM Studio",
-        "version": "2.0.0",
+        "version": app.version,
         "lan_ip": ip,
         "access_url": f"http://{ip}:{port}/?token={token}&role=remote",
         # The Android app scans this URL to start a full library transfer.
@@ -840,6 +851,7 @@ def export_library():
     library_root = LIBRARY_DIR.resolve()
 
     included = []
+    exported_tracks = []
     for track in tracks:
         filename = str(track.get("filename") or "")
         if not filename:
@@ -850,6 +862,7 @@ def export_library():
             continue
         if file_path.is_relative_to(library_root) and file_path.is_file():
             included.append((file_path, f"audio/{file_path.name}"))
+            exported_tracks.append({**track, "filesize": file_path.stat().st_size})
 
     manifest = {
         "format": "rpg-soundscape-library",
@@ -879,7 +892,7 @@ def export_library():
             )
             archive.writestr(
                 "library.json",
-                json.dumps(tracks, ensure_ascii=False, indent=2),
+                json.dumps(exported_tracks, ensure_ascii=False, indent=2),
                 compress_type=zipfile.ZIP_DEFLATED,
             )
             archive.writestr(
@@ -895,6 +908,7 @@ def export_library():
                         if not chunk:
                             break
                         entry.write(chunk)
+                        yield from writer.drain()
                 yield from writer.drain()
         yield from writer.drain()
 
@@ -997,6 +1011,27 @@ async def stream_audio(filename: str):
     # the stream inline instead of triggering a download.
     return FileResponse(path=file_path, media_type=media_type)
 
+def publish_track(track: Dict[str, Any], staged: Path):
+    """Make a complete file and its metadata visible together to the scanner."""
+    filename = track["filename"]
+    if (staged.parent != INCOMING_DIR or staged.name != filename
+            or staged.stem != track["id"] or staged.suffix.lower() not in AUDIO_EXTENSIONS
+            or not staged.is_file() or not staged.stat().st_size):
+        raise ValueError("Некорректный аудиофайл")
+    destination = LIBRARY_DIR / filename
+    with _DATA_LOCK:
+        data = load_json(METADATA_FILE, {"tracks": []})
+        if destination.exists() or any(t["filename"] == filename or t["id"] == track["id"] for t in data["tracks"]):
+            raise HTTPException(409, "Трек уже существует")
+        data["tracks"].append(track)
+        staged.replace(destination)
+        try:
+            save_json(METADATA_FILE, data)
+        except Exception:
+            destination.replace(staged)
+            raise
+
+
 @app.post("/api/upload")
 async def upload_audio(file: UploadFile = File(...), category: str = Form("Local"), tags: str = Form("")):
     """Allow user to drag & drop or upload local audio files."""
@@ -1006,7 +1041,7 @@ async def upload_audio(file: UploadFile = File(...), category: str = Form("Local
         raise HTTPException(status_code=400, detail="Unsupported audio format")
     
     safe_filename = f"{file_id}{suffix}"
-    destination = LIBRARY_DIR / safe_filename
+    destination = INCOMING_DIR / safe_filename
 
     # Stream to disk instead of loading a potentially huge upload into RAM.
     total_size = 0
@@ -1025,10 +1060,7 @@ async def upload_audio(file: UploadFile = File(...), category: str = Form("Local
                 f.write(chunk)
         if total_size == 0:
             raise HTTPException(status_code=400, detail="Пустой аудиофайл")
-    except HTTPException:
-        destination.unlink(missing_ok=True)
-        raise
-    except Exception:
+    except (Exception, asyncio.CancelledError):
         destination.unlink(missing_ok=True)
         raise
 
@@ -1050,10 +1082,10 @@ async def upload_audio(file: UploadFile = File(...), category: str = Form("Local
         "date_added": datetime.now().isoformat()
     }
     
-    with _DATA_LOCK:
-        data = load_json(METADATA_FILE, {"tracks": []})
-        data["tracks"].append(track_item)
-        save_json(METADATA_FILE, data)
+    try:
+        publish_track(track_item, destination)
+    finally:
+        destination.unlink(missing_ok=True)
 
     return track_item
 
@@ -1166,7 +1198,7 @@ def run_yt_download(task_id: str, url: str, custom_title: Optional[str], categor
     cmd = worker_cmd + [
         "--url", url,
         "--file-id", file_id,
-        "--library-dir", str(LIBRARY_DIR),
+        "--library-dir", str(INCOMING_DIR),
         "--category", category or "YouTube",
         "--tags", ",".join(tags) if tags else "",
     ]
@@ -1252,10 +1284,9 @@ def run_yt_download(task_id: str, url: str, custom_title: Optional[str], categor
                         new_track = json.loads(line[len("RPGSUCCESS:"):])
                         new_track["date_added"] = datetime.now().isoformat()
 
-                        with _DATA_LOCK:
-                            data = load_json(METADATA_FILE, {"tracks": []})
-                            data["tracks"].append(new_track)
-                            save_json(METADATA_FILE, data)
+                        if new_track["id"] != file_id:
+                            raise ValueError("Unexpected worker track id")
+                        publish_track(new_track, INCOMING_DIR / new_track["filename"])
 
                         download_tasks[task_id] = {
                             "status": "completed",
@@ -1264,6 +1295,7 @@ def run_yt_download(task_id: str, url: str, custom_title: Optional[str], categor
                         }
                     except Exception as e:
                         logger.error(f"Error saving track metadata: {e}")
+                        download_tasks[task_id] = {"status": "error", "error": "Не удалось сохранить трек в библиотеке."}
                     break
 
                 elif line.startswith("RPGERROR:"):
@@ -1326,12 +1358,12 @@ def run_yt_download(task_id: str, url: str, custom_title: Optional[str], categor
                     "percent": 0,
                     "error": "Скачивание отменено пользователем"
                 }
-            # Clean up partial files for failed/cancelled downloads.
-            for p in LIBRARY_DIR.glob(f"{file_id}.*"):
-                try:
-                    p.unlink(missing_ok=True)
-                except Exception:
-                    pass
+        # Also remove intermediate conversion files left by a successful worker.
+        for p in INCOMING_DIR.glob(f"{file_id}.*"):
+            try:
+                p.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Cannot clean up %s", p.name)
 
 @app.post("/api/youtube/download")
 async def start_youtube_download(req: YoutubeDownloadRequest, background_tasks: BackgroundTasks):
@@ -1396,7 +1428,7 @@ def save_preset(preset: PresetModel):
         else:
             updated = False
             for idx, p in enumerate(presets):
-                if p["id"] == new_preset["id"]:
+                if isinstance(p, dict) and p.get("id") == new_preset["id"]:
                     presets[idx] = new_preset
                     updated = True
                     break
@@ -1410,7 +1442,7 @@ def save_preset(preset: PresetModel):
 def delete_preset(preset_id: str):
     with _DATA_LOCK:
         presets = load_json(PRESETS_FILE, [])
-        new_presets = [p for p in presets if p["id"] != preset_id]
+        new_presets = [p for p in presets if not isinstance(p, dict) or p.get("id") != preset_id]
         save_json(PRESETS_FILE, new_presets)
         return {"status": "deleted"}
 

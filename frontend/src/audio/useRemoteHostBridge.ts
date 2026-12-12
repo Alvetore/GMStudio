@@ -187,9 +187,11 @@ export function useRemoteHostBridge({
           // ignore malformed remote command
         }
       };
-      socket.onclose = () => {
+      socket.onclose = (event) => {
         socket = null;
-        scheduleReconnect();
+        // The server handed control to another tab. Reconnecting would
+        // immediately evict that tab and start an endless takeover loop.
+        if (event.code !== 4000) scheduleReconnect();
       };
       socket.onerror = () => {
         // onclose handles reconnection

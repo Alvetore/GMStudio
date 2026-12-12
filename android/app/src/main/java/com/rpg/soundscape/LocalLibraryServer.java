@@ -28,6 +28,8 @@ import fi.iki.elonen.NanoHTTPD;
  * backend-compatible subset of the desktop API backed by on-device storage.
  */
 public class LocalLibraryServer extends NanoHTTPD {
+    static final int UI_PORT = 8765;
+    static final String UI_ORIGIN = "http://127.0.0.1:" + UI_PORT;
     private static final String TAG = "LocalLibraryServer";
     private static final long MAX_UPLOAD_BYTES = 1024L * 1024 * 1024;
 
@@ -35,7 +37,7 @@ public class LocalLibraryServer extends NanoHTTPD {
     private final LibraryStore store;
     private final String localToken;
 
-    public LocalLibraryServer(Context context, int port) {
+    public LocalLibraryServer(Context context, int port) throws IOException {
         super("127.0.0.1", port);
         this.context = context.getApplicationContext();
         this.store = new LibraryStore(this.context);
@@ -51,6 +53,24 @@ public class LocalLibraryServer extends NanoHTTPD {
 
     @Override
     public Response serve(IHTTPSession session) {
+        // Only a fallback port needs cross-origin access. The bundled UI
+        // keeps its original localStorage origin and the per-launch cookie.
+        if (getListeningPort() != UI_PORT && UI_ORIGIN.equals(session.getHeaders().get("origin"))
+                && session.getUri() != null && session.getUri().startsWith("/api/")) {
+            Response response = session.getMethod() == Method.OPTIONS
+                    ? newFixedLengthResponse(Response.Status.NO_CONTENT, "text/plain", "")
+                    : dispatch(session);
+            response.addHeader("Access-Control-Allow-Origin", UI_ORIGIN);
+            response.addHeader("Access-Control-Allow-Credentials", "true");
+            response.addHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE");
+            response.addHeader("Access-Control-Allow-Headers", "Content-Type, Range");
+            response.addHeader("Vary", "Origin");
+            return response;
+        }
+        return dispatch(session);
+    }
+
+    private Response dispatch(IHTTPSession session) {
         String uri = session.getUri();
         if (uri == null || uri.isEmpty()) {
             uri = "/";
@@ -73,7 +93,7 @@ public class LocalLibraryServer extends NanoHTTPD {
                 JSONObject info = new JSONObject();
                 info.put("status", "online");
                 info.put("app", "GM Studio");
-                info.put("version", "2.0.0");
+                info.put("version", BuildConfig.VERSION_NAME);
                 info.put("lan_ip", "127.0.0.1");
                 info.put("access_url", "http://127.0.0.1:" + getListeningPort() + "/");
                 info.put("transfer_url", "");
@@ -149,6 +169,8 @@ public class LocalLibraryServer extends NanoHTTPD {
                 return error(Response.Status.NOT_FOUND, "WebSocket доступен только в режиме пульта ПК");
             }
             return serveStatic(uri);
+        } catch (IllegalArgumentException | org.json.JSONException e) {
+            return error(Response.Status.BAD_REQUEST, "Некорректные данные запроса");
         } catch (Exception e) {
             Log.e(TAG, "Request failed: " + uri, e);
             return error(Response.Status.INTERNAL_ERROR,
@@ -271,7 +293,7 @@ public class LocalLibraryServer extends NanoHTTPD {
         return response;
     }
 
-    private Response serveStatic(String uri) {
+    Response serveStatic(String uri) {
         String path = "/".equals(uri) ? "index.html" : uri.substring(uri.startsWith("/") ? 1 : 0);
         if (path.contains("..") || path.contains("\\")) {
             return error(Response.Status.FORBIDDEN, "Недопустимый путь");

@@ -11,6 +11,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.zip.ZipFile;
 
 /** Downloads the desktop library ZIP over Wi-Fi and imports it locally. */
 public class TransferClient {
@@ -50,7 +51,7 @@ public class TransferClient {
 
     public void downloadAndImport(String url, Callback callback) {
         executor.execute(() -> {
-            File zip = new File(context.getCacheDir(), "rpg-library-transfer.zip");
+            File zip = null;
             HttpURLConnection connection = null;
             try {
                 if (cancelled || Thread.currentThread().isInterrupted()) {
@@ -72,6 +73,7 @@ public class TransferClient {
                 if (total <= 0) {
                     callback.onProgress(-1);
                 }
+                zip = File.createTempFile("rpg-library-", ".zip", context.getCacheDir());
                 try (InputStream input = connection.getInputStream();
                      FileOutputStream output = new FileOutputStream(zip)) {
                     byte[] buffer = new byte[128 * 1024];
@@ -102,7 +104,10 @@ public class TransferClient {
                 }
                 LibraryStore store = new LibraryStore(context);
                 LibraryStore.ImportResult result;
-                try (InputStream input = new FileInputStream(zip)) {
+                // ZipInputStream alone accepts an archive cut off before its central directory.
+                try (ZipFile checked = new ZipFile(zip);
+                     InputStream input = new FileInputStream(zip)) {
+                    if (checked.getEntry("manifest.json") == null) throw new IOException("Нет описания библиотеки");
                     result = store.importZip(input);
                 }
                 if (!cancelled) {
@@ -118,7 +123,7 @@ public class TransferClient {
                     connection.disconnect();
                 }
                 //noinspection ResultOfMethodCallIgnored
-                zip.delete();
+                if (zip != null) zip.delete();
                 executor.shutdown();
             }
         });

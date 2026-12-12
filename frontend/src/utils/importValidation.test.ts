@@ -79,6 +79,15 @@ const validPayload = {
 };
 
 describe('validateImportData', () => {
+  it('accepts only valid integer turn indices including an empty preparation', () => {
+    const fight = validPayload.activeCombat;
+    for (const index of [0.5, 1, 900]) {
+      expect(validateImportData({activeCombat: {...fight, currentTurnIndex: index}})).not.toEqual([]);
+    }
+    const empty = {...fight, combatants: []};
+    expect(validateImportData({activeCombat: empty})).not.toEqual([]);
+    expect(validateImportData({activeCombat: {...empty, isActive: false}})).toEqual([]);
+  });
   it('accepts a complete valid payload', () => {
     expect(validateImportData(validPayload)).toEqual([]);
   });

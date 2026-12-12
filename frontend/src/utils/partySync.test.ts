@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Combatant, PartyMember } from '../types/combat';
-import { syncPartyHpWithCombat } from './partySync';
+import { syncPartyHpWithCombat, syncCombatHpWithMember } from './partySync';
 
 function member(overrides: Partial<PartyMember> = {}): PartyMember {
   return {
@@ -33,6 +33,23 @@ function combatant(overrides: Partial<Combatant> = {}): Combatant {
 }
 
 describe('syncPartyHpWithCombat', () => {
+  it('applies party edits to matching copies while preserving temporary HP and divergent copies', () => {
+    const same = combatant({ hp: {current: 12, max: 20, temp: 4} });
+    const before = member({currentHp: 12});
+    const after = member({currentHp: 0, maxHp: 25});
+    const copies = [same, combatant({id: 'second'})];
+    const updated = syncCombatHpWithMember(copies, before, after)!;
+    expect(updated[0].hp).toEqual({current: 0, max: 25, temp: 4});
+    expect(updated.every(c => c.isDefeated)).toBe(true);
+    expect(syncCombatHpWithMember([copies[0], updated[1]], before, after)).toBeNull();
+  });
+
+  it('preserves a combat-only maximum when editing just the current HP', () => {
+    const hero = combatant({ hp: { current: 12, max: 30, temp: 4 } });
+    const updated = syncCombatHpWithMember([hero], member({ currentHp: 12 }), member({ currentHp: 4 }));
+    expect(updated?.[0].hp).toEqual({ current: 4, max: 30, temp: 4 });
+  });
+
   it('updates a single combatant instance', () => {
     const result = syncPartyHpWithCombat([member()], [combatant()]);
     expect(result?.[0].currentHp).toBe(12);

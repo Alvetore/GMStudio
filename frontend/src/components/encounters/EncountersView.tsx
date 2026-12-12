@@ -221,7 +221,7 @@ export const EncountersView: React.FC<Props> = ({
                           }`}
                           title={
                             linkedPreset
-                              ? `Звуковая сцена: ${linkedPreset.name}${encounter.soundAutoPlay === false ? ' (без автозапуска)' : ' (автозапуск при старте боя)'}`
+                              ? `Звуковая сцена: ${linkedPreset.name}${encounter.soundAutoPlay === false ? ' (без автозапуска)' : ' (автозапуск при подготовке боя)'}`
                               : 'Пресет недоступен (удалён или другой ПК)'
                           }
                         >
@@ -322,7 +322,7 @@ export const EncountersView: React.FC<Props> = ({
                     className="trk-btn w-full flex-1 basis-full border-transparent bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm shadow-md group-hover:shadow-amber-500/20 sm:w-auto sm:basis-0"
                   >
                     <Play className="w-4 h-4 fill-current" />
-                    Начать бой
+                    Подготовить бой
                   </button>
 
                   {encounter.soundPresetId && (

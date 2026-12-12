@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useState, useEffect, useCallback, useRef } from 'react';
+import React, { lazy, Suspense, useState, useEffect, useCallback } from 'react';
 import { UploadCloud, CheckCircle2, Loader2, AlertCircle } from 'lucide-react';
 import { Header, AppTab } from './components/Header';
 import { MixerPanel } from './components/MixerPanel';
@@ -13,6 +13,7 @@ import { DataManagementModal } from './components/common/DataManagementModal';
 import { ThemePickerModal } from './components/common/ThemePickerModal';
 import { getSoundEngine, ChannelState } from './audio/SoundEngine';
 import { getClientRole } from './audio/clientRole';
+import { apiFetch } from './audio/androidBridge';
 import { useRemoteHostBridge } from './audio/useRemoteHostBridge';
 import { AudioTrack, Preset, PresetSlot, AppInfo } from './types';
 import {
@@ -23,7 +24,7 @@ import {
   Combatant,
 } from './types/combat';
 import { CatalogMonster } from './types/bestiary';
-import { Storage, onStorageSaveError } from './utils/storage';
+import { Storage, STORAGE_KEYS, onStorageSaveError } from './utils/storage';
 import { rollInitiativeForSystem } from './utils/dice';
 import { convertCatalogMonsterToTemplate } from './utils/catalogToTemplate';
 import {
@@ -31,9 +32,10 @@ import {
   getMaxExistingCombatantNumber,
   sortCombatantsPreservingTurn,
 } from './utils/combatUtils';
-import { syncPartyHpWithCombat } from './utils/partySync';
+import { syncPartyHpWithCombat, syncCombatHpWithMember } from './utils/partySync';
 import { cloneStatblock } from './utils/statblock';
 import { makeLogId } from './utils/turnEngine';
+import { isPreset } from './utils/presetValidation';
 import { resolveEncounterSound, shouldAutoPlayEncounterSound } from './utils/encounterSound';
 import { AddToCombatOptions } from './components/combat/AddToCombatModal';
 import { CombatSoundtrack } from './components/combat/CombatSoundtrack';
@@ -86,6 +88,7 @@ export const App: React.FC = () => {
   const [channels, setChannels] = useState<ChannelState[]>([]);
   const [library, setLibrary] = useState<AudioTrack[]>([]);
   const [presets, setPresets] = useState<Preset[]>([]);
+  const [brokenPresetIds, setBrokenPresetIds] = useState<string[]>([]);
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
 
   const [masterVolume, setMasterVolume] = useState<number>(0.8);
@@ -163,7 +166,7 @@ export const App: React.FC = () => {
         formData.append('filename', file.name);
         formData.append('category', 'Local');
         formData.append('tags', 'upload,dragdrop');
-        const res = await fetch('/api/upload', {
+        const res = await apiFetch('/api/upload', {
           method: 'POST',
           body: formData,
         });
@@ -216,31 +219,42 @@ export const App: React.FC = () => {
   // Fetch initial data
   const fetchLibrary = useCallback(async () => {
     try {
-      const res = await fetch('/api/library');
+      const res = await apiFetch('/api/library');
       if (res.ok) {
         const data = await res.json();
         setLibrary(data);
+      } else {
+        showInfoToast('Не удалось прочитать библиотеку. Проверьте файл library.json.', true);
       }
     } catch (e) {
       console.warn('Could not fetch library:', e);
     }
-  }, []);
+  }, [showInfoToast]);
 
   const fetchPresets = useCallback(async () => {
     try {
-      const res = await fetch('/api/presets');
+      const res = await apiFetch('/api/presets');
       if (res.ok) {
-        const data = await res.json();
-        setPresets(data);
+        const data: unknown[] = await res.json();
+        const valid = data.filter((p): p is Preset => isPreset(p) && !!p.id);
+        setPresets(valid);
+        const broken = data.filter((p) => !isPreset(p) || !p.id);
+        setBrokenPresetIds(broken.flatMap((p) =>
+          p && typeof p === 'object' && 'id' in p && typeof p.id === 'string' && p.id &&
+          !valid.some((preset) => preset.id === p.id) ? [p.id] : []
+        ));
+        if (broken.length) showInfoToast(`Повреждённых сцен пропущено: ${broken.length}`, true);
+      } else {
+        showInfoToast('Не удалось прочитать сцены. Проверьте файл presets.json.', true);
       }
     } catch (e) {
       console.warn('Could not fetch presets:', e);
     }
-  }, []);
+  }, [showInfoToast]);
 
   const fetchInfo = useCallback(async () => {
     try {
-      const res = await fetch('/api/info');
+      const res = await apiFetch('/api/info');
       if (res.ok) {
         const data = await res.json();
         setAppInfo(data);
@@ -391,7 +405,6 @@ export const App: React.FC = () => {
 
   // Optional: fade the music out when an active combat is fully cleared.
   const [stopOnCombatEnd, setStopOnCombatEnd] = useState<boolean>(readStoredStopOnCombatEnd);
-  const prevCombatActiveRef = useRef(false);
 
   useEffect(() => {
     try {
@@ -404,7 +417,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     return onStorageSaveError(() => {
       setStorageWarning(
-        'Данные не сохраняются: хранилище браузера переполнено. Скачайте резервную копию и удалите лишних существ или энкаунтеры.'
+        'Часть изменений осталась только в памяти. Скачайте резервную копию до перезагрузки приложения.'
       );
     });
   }, []);
@@ -421,7 +434,6 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (!isRemote) {
       loadAllData();
-      prevCombatActiveRef.current = Boolean(Storage.getCombatState()?.isActive);
     }
   }, [isRemote, loadAllData]);
 
@@ -437,17 +449,19 @@ export const App: React.FC = () => {
         return;
       }
 
-      if (!event.key || !event.key.startsWith('dnd_init_')) return;
-
-      setTemplates(Storage.getTemplates());
-      setParty(Storage.getParty());
-      setEncounters(Storage.getEncounters());
-      setCombatState(Storage.getCombatState());
+      if (isRemote) return;
+      switch (event.key) {
+        case STORAGE_KEYS.TEMPLATES: setTemplates(Storage.getTemplates()); break;
+        case STORAGE_KEYS.PARTY: setParty(Storage.getParty()); break;
+        case STORAGE_KEYS.ENCOUNTERS: setEncounters(Storage.getEncounters()); break;
+        case STORAGE_KEYS.COMBAT: setCombatState(Storage.getCombatState()); break;
+        case SOUND_STOP_ON_COMBAT_END_KEY: setStopOnCombatEnd(event.newValue === 'true'); break;
+      }
     };
 
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
-  }, []);
+  }, [isRemote]);
 
   // Sync to Storage on changes
   const handleSaveTemplates = (newTemplates: CreatureTemplate[]) => {
@@ -467,7 +481,7 @@ export const App: React.FC = () => {
 
   const handleUpdateCombatState = (
     newState: ActiveCombatState | null,
-    options?: { partyOverride?: PartyMember[] }
+    options?: { partyOverride?: PartyMember[]; preparingEncounter?: boolean }
   ) => {
     // Keep the journal bounded: every HP click rewrites the whole combat state to localStorage.
     const normalizedState = newState
@@ -489,16 +503,11 @@ export const App: React.FC = () => {
       }
     }
 
-    // Fade the encounter soundtrack when an active combat gets fully cleared.
-    const wasActive = prevCombatActiveRef.current;
-    const cleared =
-      normalizedState === null ||
-      (!normalizedState.isActive && normalizedState.combatants.length === 0);
-    if (wasActive && cleared && stopOnCombatEnd) {
+    // Reset retains participants. Replacing the encounter owns its own music.
+    if (combatState?.isActive && !normalizedState?.isActive && !options?.preparingEncounter && stopOnCombatEnd) {
       engine.stopAll(1.5);
       setLastAppliedPresetName(null);
     }
-    prevCombatActiveRef.current = normalizedState?.isActive ?? false;
   };
 
   // --- Templates Actions ---
@@ -539,6 +548,12 @@ export const App: React.FC = () => {
       updated = [...party, member];
     }
     handleSaveParty(updated);
+    if (existingIndex !== -1 && combatState) {
+      const combatants = syncCombatHpWithMember(combatState.combatants, party[existingIndex], member);
+      if (combatants) {
+        handleUpdateCombatState({ ...combatState, combatants }, { partyOverride: updated });
+      }
+    }
   };
 
   const handleDeletePartyMember = (id: string) => {
@@ -646,7 +661,7 @@ export const App: React.FC = () => {
       }
 
       try {
-        const res = await fetch('/api/presets', {
+        const res = await apiFetch('/api/presets', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -776,7 +791,7 @@ export const App: React.FC = () => {
       turnHistory: [],
     };
 
-    handleUpdateCombatState(newCombatState);
+    handleUpdateCombatState(newCombatState, { preparingEncounter: true });
 
     if (autoplaySound) {
       engine.applyPreset(soundPreset!.slots, crossfadeSec, library);
@@ -1172,6 +1187,7 @@ export const App: React.FC = () => {
             {activeTab === 'presets' && (
               <PresetPanel
                 presets={presets}
+                brokenPresetIds={brokenPresetIds}
                 channels={channels}
                 library={library}
                 onRefreshPresets={fetchPresets}
@@ -1272,7 +1288,10 @@ export const App: React.FC = () => {
             <DataManagementModal
               isOpen={isDataModalOpen}
               onClose={() => setIsDataModalOpen(false)}
-              onDataReloaded={loadAllData}
+              onDataReloaded={() => {
+                setStorageWarning(null);
+                loadAllData();
+              }}
             />
           </>
         )}

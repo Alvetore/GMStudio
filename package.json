@@ -1,6 +1,6 @@
 {
   "name": "gm-studio",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "GM Studio — десктопное приложение для ведущих НРИ: трекер инициативы с энкаунтерами и 16-канальный звуковой пульт",
   "main": "electron/main.cjs",
   "scripts": {
@@ -78,7 +78,13 @@
       },
       {
         "from": "backend/audio_library",
-        "to": "backend/audio_library"
+        "to": "backend/audio_library",
+        "filter": [
+          "campfire_crackles.wav",
+          "dungeon_abyss.wav",
+          "mystic_chimes.wav",
+          "rain_storm.wav"
+        ]
       },
       {
         "from": "backend/bin",

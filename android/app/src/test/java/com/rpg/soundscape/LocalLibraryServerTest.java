@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertThrows;
 
 import android.content.Context;
 
@@ -19,6 +20,8 @@ import org.robolectric.annotation.Config;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.nio.file.Files;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -62,6 +65,7 @@ public class LocalLibraryServerTest {
     @Test
     public void servesInfoAndBundledFrontend() throws Exception {
         String info = read(new URL(baseUrl + "/api/info"), localToken);
+        assertEquals(BuildConfig.VERSION_NAME, new JSONObject(info).getString("version"));
         assertTrue(info.contains("\"mode\":\"local\""));
         assertTrue(info.contains("\"status\":\"online\""));
 
@@ -77,6 +81,18 @@ public class LocalLibraryServerTest {
 
         String info = read(new URL(baseUrl + "/api/info"), localToken);
         assertTrue(info.contains("\"mode\":\"local\""));
+    }
+
+    @Test
+    public void fallbackPortStillRequiresCredentialsAndServesBundledIndex() throws Exception {
+        assertTrue(server.getListeningPort() != LocalLibraryServer.UI_PORT);
+        assertTrue(read(server.serveStatic("/").getData()).contains("id=\"root\""));
+        HttpURLConnection unauthenticated = (HttpURLConnection) new URL(baseUrl + "/api/presets").openConnection();
+        unauthenticated.setRequestProperty("Cookie", "rpg_local_token=invalid");
+        assertEquals(401, unauthenticated.getResponseCode());
+        HttpURLConnection paired = (HttpURLConnection) new URL(baseUrl + "/api/presets").openConnection();
+        paired.setRequestProperty("Cookie", "rpg_local_token=" + localToken);
+        assertEquals(200, paired.getResponseCode());
     }
 
     @Test
@@ -290,6 +306,93 @@ public class LocalLibraryServerTest {
         }
         assertTrue(threw);
         assertFalse(new java.io.File(store.getAudioDir(), "broken_transfer.mp3.part").exists());
+    }
+
+    @Test
+    public void unsuccessfulPresetWriteIsReportedAndKeepsOriginal() throws Exception {
+        Context context = ApplicationProvider.getApplicationContext();
+        LibraryStore store = new LibraryStore(context);
+        store.savePreset(new JSONObject("{\"name\":\"Original\",\"slots\":[]}"));
+        String old = store.getPresets().toString();
+        File temp = new File(context.getFilesDir(), "local/data/presets.json.tmp");
+        assertTrue(temp.mkdir());
+        assertThrows(IOException.class, () -> store.savePreset(
+                new JSONObject("{\"name\":\"Failed\",\"slots\":[]}")));
+        assertEquals(old, store.getPresets().toString());
+    }
+
+    @Test
+    public void invalidPresetsAndUnreadableMetadataCannotReplaceGoodData() throws Exception {
+        Context context = ApplicationProvider.getApplicationContext();
+        LibraryStore store = new LibraryStore(context);
+        assertThrows(IllegalArgumentException.class, () -> store.savePreset(new JSONObject("{\"name\":\"No slots\"}")));
+        assertThrows(IllegalArgumentException.class, () -> store.savePreset(
+                new JSONObject("{\"name\":\"Bad slot\",\"slots\":[{\"slotIndex\":16}]}")));
+        File presets = new File(context.getFilesDir(), "local/data/presets.json");
+        Files.write(presets.toPath(), new byte[]{'['});
+        assertThrows(IOException.class, () -> store.savePreset(
+                new JSONObject("{\"name\":\"Valid\",\"slots\":[]}")));
+        assertEquals(1, presets.length());
+    }
+
+    @Test
+    public void badArchiveDoesNotReplaceAnyAudioOrMetadata() throws Exception {
+        Context context = ApplicationProvider.getApplicationContext();
+        LibraryStore store = new LibraryStore(context);
+        store.importZip(new ByteArrayInputStream(libraryZip()));
+        File original = store.getAudioFile("imported.mp3");
+        String oldTracks = store.getTracks().toString();
+        String oldPresets = store.getPresets().toString();
+        assertThrows(IOException.class, () -> store.importZip(
+                new ByteArrayInputStream("<html>wrong response</html>".getBytes(StandardCharsets.UTF_8))));
+        for (String scenes : new String[]{"[]", "[{\"name\":\"no slots\"}]"}) {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+                put(zip, "manifest.json", "{\"format\":\"rpg-soundscape-library\",\"version\":1,\"tracks\":1}");
+                put(zip, "library.json", "[{\"id\":\"remote-1\",\"filename\":\"imported.mp3\"}]");
+                put(zip, "audio/imported.mp3", "replacement");
+                put(zip, "presets.json", scenes);
+                if (scenes.equals("[]")) put(zip, "audio/other.mp3", "unlisted");
+            }
+            assertThrows(IOException.class, () -> store.importZip(new ByteArrayInputStream(bytes.toByteArray())));
+            assertEquals(4096, original.length());
+            assertEquals(oldTracks, store.getTracks().toString());
+            assertEquals(oldPresets, store.getPresets().toString());
+            assertFalse(store.getAudioFile("other.mp3").exists());
+        }
+    }
+
+    @Test
+    public void mismatchedAudioSizeCannotReplaceAnExistingTrack() throws Exception {
+        LibraryStore store = new LibraryStore(ApplicationProvider.getApplicationContext());
+        store.importZip(new ByteArrayInputStream(libraryZip()));
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+            put(zip, "manifest.json", "{\"format\":\"rpg-soundscape-library\",\"version\":1,\"tracks\":1}");
+            put(zip, "library.json", "[{\"id\":\"remote-1\",\"filename\":\"imported.mp3\",\"filesize\":4096}]");
+            put(zip, "audio/imported.mp3", "short");
+            put(zip, "presets.json", "[]");
+        }
+        assertThrows(IOException.class, () -> store.importZip(new ByteArrayInputStream(bytes.toByteArray())));
+        assertEquals(4096, store.getAudioFile("imported.mp3").length());
+        assertTrue(store.getTracks().toString().contains("Imported Track"));
+    }
+
+    @Test
+    public void interruptedPublishRestoresOldFilesAndRemovesNewOnes() throws Exception {
+        Context context = ApplicationProvider.getApplicationContext();
+        LibraryStore store = new LibraryStore(context);
+        File pending = new File(context.getFilesDir(), "local/.import-pending");
+        assertTrue(new File(pending, "old").mkdirs());
+        assertTrue(new File(pending, "created").mkdirs());
+        Files.write(new File(pending, "old/original.mp3").toPath(), new byte[]{1, 2});
+        Files.write(store.getAudioFile("original.mp3").toPath(), new byte[]{3});
+        Files.write(new File(pending, "created/new.wav").toPath(), new byte[0]);
+        Files.write(store.getAudioFile("new.wav").toPath(), new byte[]{4});
+        LibraryStore reopened = new LibraryStore(context);
+        assertEquals(2, reopened.getAudioFile("original.mp3").length());
+        assertFalse(reopened.getAudioFile("new.wav").exists());
+        assertFalse(pending.exists());
     }
 
     private static byte[] libraryZip() throws IOException {

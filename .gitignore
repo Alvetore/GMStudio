@@ -22,6 +22,7 @@ __pycache__/
 
 # Sensitive data / personal cookies / local runtime data
 backend/data/
+backend/.incoming/
 *.pem
 *.key
 .env

@@ -2,7 +2,7 @@ import React from 'react'
 import ReactDOM from 'react-dom/client'
 import App from './App'
 import { ErrorBoundary } from './components/common/ErrorBoundary'
-import { initClientContext } from './audio/clientRole'
+import { getApiToken, initClientContext } from './audio/clientRole'
 // Self-hosted fonts (was: Google Fonts CDN) - the UI must look the same
 // with no internet connection. Weight css files include Cyrillic subsets.
 import '@fontsource/cinzel/500.css'
@@ -24,6 +24,13 @@ import '@fontsource/rajdhani/700.css'
 import './index.css'
 
 initClientContext()
+
+// Vite serves the entry document itself. Obtain the backend's HttpOnly
+// cookie using this tab's token before mounting any REST/audio clients.
+if (import.meta.env.DEV && getApiToken()) {
+  await fetch('/api/info', { headers: { 'X-RPG-Token': getApiToken() } })
+    .catch(() => console.warn('Сервер GM Studio пока недоступен'))
+}
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

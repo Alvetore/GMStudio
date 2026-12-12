@@ -336,6 +336,56 @@ describe('Storage.importAll', () => {
     expect(result.error).toContain('нет ни одного известного раздела');
   });
 
+  it('unwinds successful writes in reverse under a shared quota', () => {
+    seedFullData();
+    AppStorage.saveTemplates([{...template, notes: 't'.repeat(22000)}]);
+    const previous = new Map(store);
+    const original = localStorage.setItem;
+    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      const next = new Map(store).set(key, value);
+      if ([...next.values()].reduce((size, item) => size + item.length, 0) > 30000) {
+        throw new Error('QuotaExceededError');
+      }
+      original(key, value);
+    });
+    const result = AppStorage.importAll(JSON.stringify({
+      templates: [], party: [{...partyMember, notes: 'p'.repeat(21000)}],
+      encounters: [{...encounter, description: 'e'.repeat(21000)}],
+    }));
+    expect(result.error).toContain('QuotaExceededError');
+    expect(store).toEqual(previous);
+  });
+
+  it('uses the same rollback for a failed reset and can retry', () => {
+    seedFullData();
+    const previous = new Map(store);
+    failOnKey = 'dnd_init_party_v1';
+    expect(AppStorage.resetToDefaults().error).toContain('QuotaExceededError');
+    expect(store).toEqual(previous);
+    failOnKey = null;
+    expect(AppStorage.resetToDefaults()).toEqual({ success: true });
+    expect(AppStorage.getCombatState()).toBeNull();
+    expect(AppStorage.getParty()).not.toEqual([partyMember]);
+  });
+
+  it('backs up unsaved changes until a successful import replaces them', () => {
+    seedFullData();
+    const old = AppStorage.exportAll();
+    failOnKey = 'dnd_init_party_v1';
+    AppStorage.saveParty([{...partyMember, currentHp: 2}]);
+    failOnKey = 'dnd_init_custom_conditions_v1';
+    AppStorage.saveCustomConditions([]);
+    const backup = AppStorage.exportAll();
+    expect(JSON.parse(backup).party[0].currentHp).toBe(2);
+    expect(JSON.parse(backup).customConditions).toEqual([]);
+    failOnKey = null;
+    expect(AppStorage.importAll(old).success).toBe(true);
+    expect(AppStorage.getParty()).toEqual([partyMember]);
+    store.clear();
+    expect(AppStorage.importAll(backup).success).toBe(true);
+    expect(AppStorage.getParty()[0].currentHp).toBe(2);
+  });
+
   it('clears combat when activeCombat is explicitly null', () => {
     AppStorage.saveCombatState(combatState);
 
@@ -360,5 +410,7 @@ describe('onStorageSaveError', () => {
     unsubscribe();
     AppStorage.saveTemplates([template]);
     expect(handler).toHaveBeenCalledTimes(1);
+    failOnKey = null;
+    AppStorage.saveTemplates([]);
   });
 });

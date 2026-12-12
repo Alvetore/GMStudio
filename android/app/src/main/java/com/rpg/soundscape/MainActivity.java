@@ -14,6 +14,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -94,7 +95,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void startLocalServer() {
         try {
-            server = new LocalLibraryServer(this, 8765);
+            server = new LocalLibraryServer(this, LocalLibraryServer.UI_PORT);
             server.start(5000, false);
         } catch (Exception first) {
             try {
@@ -117,10 +118,28 @@ public class MainActivity extends AppCompatActivity {
         settings.setLoadWithOverviewMode(true);
         settings.setUseWideViewPort(true);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        settings.setUserAgentString(settings.getUserAgentString() + " GMStudioAndroid/2.0");
+        settings.setUserAgentString(settings.getUserAgentString() + " GMStudioAndroid/" + BuildConfig.VERSION_NAME);
 
         webView.addJavascriptInterface(new AndroidBridge(), "RPGAndroid");
         webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                Uri url = request.getUrl();
+                LocalLibraryServer local = server;
+                if (local == null || local.getListeningPort() == LocalLibraryServer.UI_PORT
+                        || !"http".equals(url.getScheme()) || !"127.0.0.1".equals(url.getHost())
+                        || url.getPort() != LocalLibraryServer.UI_PORT) {
+                    return null;
+                }
+                // Never contact the unrelated process occupying the UI port.
+                // Only bundled assets are served here. REST uses the live port.
+                fi.iki.elonen.NanoHTTPD.Response response = local.serveStatic(url.getPath());
+                String mime = response.getMimeType().split(";")[0];
+                return new WebResourceResponse(mime, mime.startsWith("text/") ? "UTF-8" : null,
+                        response.getStatus().getRequestStatus(), response.getStatus().getDescription(),
+                        java.util.Collections.singletonMap("Cache-Control", "no-store"), response.getData());
+            }
+
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 return openExternalIfNeeded(request.getUrl());
@@ -258,8 +277,7 @@ public class MainActivity extends AppCompatActivity {
         if (server == null) {
             return;
         }
-        webView.loadUrl("http://127.0.0.1:" + server.getListeningPort()
-                + "/#rpg_token=" + server.getLocalToken());
+        webView.loadUrl(LocalLibraryServer.UI_ORIGIN + "/#rpg_token=" + server.getLocalToken());
     }
 
     private void loadRemote(String rawUrl) {
@@ -442,7 +460,7 @@ public class MainActivity extends AppCompatActivity {
                 && webView != null
                 && server != null
                 && webView.getUrl() != null
-                && webView.getUrl().startsWith("http://127.0.0.1:" + server.getListeningPort());
+                && webView.getUrl().startsWith(LocalLibraryServer.UI_ORIGIN + "/");
         if (alreadyLocal) {
             // Avoid same-document #fragment navigation which may skip onPageFinished on WebView.
             pendingLibraryUpdate = -1;
@@ -689,13 +707,19 @@ public class MainActivity extends AppCompatActivity {
 
     private class AndroidBridge {
         @JavascriptInterface
+        public int getLocalPort() {
+            LocalLibraryServer local = server;
+            return local == null ? 0 : local.getListeningPort();
+        }
+
+        @JavascriptInterface
         public String getMode() {
             return mode;
         }
 
         @JavascriptInterface
         public String getVersion() {
-            return "2.0.0";
+            return BuildConfig.VERSION_NAME;
         }
 
         @JavascriptInterface

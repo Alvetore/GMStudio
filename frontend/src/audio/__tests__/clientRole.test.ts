@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from 'vitest';
 import { getApiToken, getClientRole, getWebSocketUrl, initClientContext } from '../clientRole';
+import { localApiUrl } from '../androidBridge';
 
 const TOKEN = 'tok-123';
 
@@ -76,6 +77,27 @@ describe('getClientRole', () => {
 });
 
 describe('getWebSocketUrl', () => {
+  it('keeps the original desktop storage origin when the server port moves', () => {
+    setLocation('http://127.0.0.1:8000/?wsPort=8002&token=example');
+    initClientContext();
+    expect(window.location.origin).toBe('http://127.0.0.1:8000');
+    expect(getWebSocketUrl('host')).toBe('ws://127.0.0.1:8002/ws?role=host&token=example');
+    setLocation('http://192.168.0.2:8000/?wsPort=8002');
+    expect(getWebSocketUrl('remote')).toContain('192.168.0.2:8000/');
+  });
+
+  it('uses the Android fallback port only for the local API', () => {
+    setLocation('http://127.0.0.1:8765/');
+    window.RPGAndroid = { getMode: () => 'local', getLocalPort: () => 43210 } as typeof window.RPGAndroid;
+    try {
+      expect(localApiUrl('/api/library')).toBe('http://127.0.0.1:43210/api/library');
+      expect(window.location.port).toBe('8765');
+      setLocation('http://192.168.1.1:8000/');
+      expect(localApiUrl('/api/library')).toBe('/api/library');
+    } finally {
+      delete window.RPGAndroid;
+    }
+  });
   it('appends role and token query params on ws pages', () => {
     setLocation('http://192.168.0.2:8000/mixer');
     sessionStorage.setItem('rpg_api_token', TOKEN);

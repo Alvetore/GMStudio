@@ -82,6 +82,17 @@ function createInitialCombatState(): ActiveCombatState {
   };
 }
 
+// Keep only the identity. Rendering and hotkeys must agree when a target
+// disappears, including edits arriving from another tab.
+function useCombatantTarget(combatants: Combatant[]) {
+  const [id, setId] = useState<string | null>(null);
+  const target = id ? combatants.find((c) => c.id === id) ?? null : null;
+  useEffect(() => {
+    if (id !== null && !target) setId(null);
+  }, [id, target]);
+  return [target, (value: Combatant | null) => setId(value?.id ?? null)] as const;
+}
+
 export const CombatTrackerView: React.FC<Props> = ({
   combatState,
   onUpdateCombatState,
@@ -90,13 +101,14 @@ export const CombatTrackerView: React.FC<Props> = ({
   encounters,
   soundtrack,
 }) => {
+  const combatants = combatState?.combatants ?? [];
   // Modal states
-  const [hpModalCombatant, setHpModalCombatant] = useState<Combatant | null>(null);
-  const [conditionModalCombatant, setConditionModalCombatant] = useState<Combatant | null>(null);
+  const [hpModalCombatant, setHpModalCombatant] = useCombatantTarget(combatants);
+  const [conditionModalCombatant, setConditionModalCombatant] = useCombatantTarget(combatants);
   const [isAddCombatantOpen, setIsAddCombatantOpen] = useState(false);
   const [isLoadEncounterOpen, setIsLoadEncounterOpen] = useState(false);
   const [isPartyModalOpen, setIsPartyModalOpen] = useState(false);
-  const [editingCombatant, setEditingCombatant] = useState<Combatant | null>(null);
+  const [editingCombatant, setEditingCombatant] = useCombatantTarget(combatants);
 
   // Inline initiative edit state
   const [inlineEditInitId, setInlineEditInitId] = useState<string | null>(null);
@@ -110,7 +122,7 @@ export const CombatTrackerView: React.FC<Props> = ({
   // Statblock inspector state
   const [inspectedCombatantId, setInspectedCombatantId] = useState<string | null>(null);
   const [panelPreference, setPanelPreference] = useState<boolean | null>(null);
-  const [modalStatblockCombatantId, setModalStatblockCombatantId] = useState<string | null>(null);
+  const [modalStatblockCombatant, setModalStatblockCombatant] = useCombatantTarget(combatants);
 
   // Follow the active combatant automatically when the turn moves or combat starts/resets.
   useEffect(() => {
@@ -124,7 +136,7 @@ export const CombatTrackerView: React.FC<Props> = ({
       isLoadEncounterOpen ||
       isPartyModalOpen ||
       editingCombatant ||
-      modalStatblockCombatantId
+      modalStatblockCombatant
   );
 
   const spaceStateRef = useRef({
@@ -411,7 +423,7 @@ export const CombatTrackerView: React.FC<Props> = ({
       setHpModalCombatant(null);
       setConditionModalCombatant(null);
       setEditingCombatant(null);
-      setModalStatblockCombatantId(null);
+      setModalStatblockCombatant(null);
       onUpdateCombatState(null);
     }
   };
@@ -498,13 +510,6 @@ export const CombatTrackerView: React.FC<Props> = ({
       ...combatState,
       combatants: updated,
       log: newLog,
-    });
-
-    setHpModalCombatant((prev) => {
-      if (prev && prev.id === combatantId) {
-        return updated.find((c) => c.id === combatantId) || prev;
-      }
-      return prev;
     });
   };
 
@@ -609,7 +614,6 @@ export const CombatTrackerView: React.FC<Props> = ({
     });
   };
 
-  const combatants = combatState ? combatState.combatants : [];
   const hasEligibleCombatant = combatants.some(isCombatantEligibleForTurn);
   const currentActive =
     combatState && combatState.isActive && combatants.length > 0
@@ -643,9 +647,6 @@ export const CombatTrackerView: React.FC<Props> = ({
   const showDesktopInspector = Boolean(
     combatState?.isActive && inspectedCombatant && (panelPreference ?? hasRichStatblockForInspected)
   );
-  const modalStatblockCombatant = modalStatblockCombatantId
-    ? combatants.find((c) => c.id === modalStatblockCombatantId) ?? null
-    : null;
   const modalStatblockTemplate = modalStatblockCombatant?.templateId
     ? templates.find((template) => template.id === modalStatblockCombatant.templateId)
     : undefined;
@@ -659,7 +660,7 @@ export const CombatTrackerView: React.FC<Props> = ({
       setInspectedCombatantId(target.id);
       setPanelPreference(true);
     } else {
-      setModalStatblockCombatantId(target.id);
+      setModalStatblockCombatant(target);
     }
   };
 
@@ -971,7 +972,7 @@ export const CombatTrackerView: React.FC<Props> = ({
                     if (isDesktop) {
                       setPanelPreference(!showDesktopInspector);
                     } else {
-                      setModalStatblockCombatantId(inspectedCombatant.id);
+                      setModalStatblockCombatant(inspectedCombatant);
                     }
                   }}
                   className={`trk-btn ${
@@ -1497,83 +1498,68 @@ export const CombatTrackerView: React.FC<Props> = ({
       )}
 
       {/* Modals */}
-      {(() => {
-        const resolvedHpCombatant = hpModalCombatant
-          ? combatState?.combatants.find((c) => c.id === hpModalCombatant.id) ?? null
-          : null;
-        const resolvedConditionCombatant = conditionModalCombatant
-          ? combatState?.combatants.find((c) => c.id === conditionModalCombatant.id) ?? null
-          : null;
-        const resolvedEditCombatant = editingCombatant
-          ? combatState?.combatants.find((c) => c.id === editingCombatant.id) ?? null
-          : null;
-        return (
-          <>
-            <HpAdjustModal
-              isOpen={resolvedHpCombatant !== null}
-              onClose={() => setHpModalCombatant(null)}
-              combatant={resolvedHpCombatant}
-              onApplyHpChange={handleApplyHpChange}
-            />
+      <HpAdjustModal
+        isOpen={hpModalCombatant !== null}
+        onClose={() => setHpModalCombatant(null)}
+        combatant={hpModalCombatant}
+        onApplyHpChange={handleApplyHpChange}
+      />
 
-            <ConditionPickerModal
-              isOpen={resolvedConditionCombatant !== null}
-              onClose={() => setConditionModalCombatant(null)}
-              combatant={resolvedConditionCombatant}
-              onAddCondition={handleAddCondition}
-            />
+      <ConditionPickerModal
+        isOpen={conditionModalCombatant !== null}
+        onClose={() => setConditionModalCombatant(null)}
+        combatant={conditionModalCombatant}
+        onAddCondition={handleAddCondition}
+      />
 
-            <AddCombatantModal
-              isOpen={isAddCombatantOpen}
-              onClose={() => setIsAddCombatantOpen(false)}
-              templates={templates}
-              party={party}
-              existingCombatants={combatState?.combatants || []}
-              diceSystem={combatState?.diceSystem || 'd20'}
-              onAddCombatants={(newOnes) => {
-                const state = combatState ?? createInitialCombatState();
-                const { sortedCombatants, nextTurnIndex } = sortCombatantsPreservingTurn(
-                  [...state.combatants, ...newOnes],
-                  state.currentTurnIndex,
-                  state.isActive
-                );
-                onUpdateCombatState({
-                  ...state,
-                  combatants: sortedCombatants,
-                  currentTurnIndex: nextTurnIndex,
-                });
-              }}
-            />
+      <AddCombatantModal
+        isOpen={isAddCombatantOpen}
+        onClose={() => setIsAddCombatantOpen(false)}
+        templates={templates}
+        party={party}
+        existingCombatants={combatState?.combatants || []}
+        diceSystem={combatState?.diceSystem || 'd20'}
+        onAddCombatants={(newOnes) => {
+          const state = combatState ?? createInitialCombatState();
+          const { sortedCombatants, nextTurnIndex } = sortCombatantsPreservingTurn(
+            [...state.combatants, ...newOnes],
+            state.currentTurnIndex,
+            state.isActive
+          );
+          onUpdateCombatState({
+            ...state,
+            combatants: sortedCombatants,
+            currentTurnIndex: nextTurnIndex,
+          });
+        }}
+      />
 
-            {modalStatblockCombatant && (
-              <CombatantStatblockModal
-                isOpen
-                onClose={() => setModalStatblockCombatantId(null)}
-                combatant={modalStatblockCombatant}
-                linkedTemplate={modalStatblockTemplate}
-                isActiveTurn={currentActive?.id === modalStatblockCombatant.id}
-                onLogRoll={handleLogStatblockRoll}
-                onAdjustHp={(target) => {
-                  setModalStatblockCombatantId(null);
-                  setHpModalCombatant(target);
-                }}
-                onAddCondition={(target) => {
-                  setModalStatblockCombatantId(null);
-                  setConditionModalCombatant(target);
-                }}
-              />
-            )}
+      {modalStatblockCombatant && (
+        <CombatantStatblockModal
+          isOpen
+          onClose={() => setModalStatblockCombatant(null)}
+          combatant={modalStatblockCombatant}
+          linkedTemplate={modalStatblockTemplate}
+          isActiveTurn={currentActive?.id === modalStatblockCombatant.id}
+          onLogRoll={handleLogStatblockRoll}
+          onAdjustHp={(target) => {
+            setModalStatblockCombatant(null);
+            setHpModalCombatant(target);
+          }}
+          onAddCondition={(target) => {
+            setModalStatblockCombatant(null);
+            setConditionModalCombatant(target);
+          }}
+        />
+      )}
 
-            <EditCombatantModal
-              isOpen={resolvedEditCombatant !== null}
-              onClose={() => setEditingCombatant(null)}
-              combatant={resolvedEditCombatant}
-              diceSystem={combatState?.diceSystem || 'd20'}
-              onSave={handleSaveCombatantEdit}
-            />
-          </>
-        );
-      })()}
+      <EditCombatantModal
+        isOpen={editingCombatant !== null}
+        onClose={() => setEditingCombatant(null)}
+        combatant={editingCombatant}
+        diceSystem={combatState?.diceSystem || 'd20'}
+        onSave={handleSaveCombatantEdit}
+      />
 
       <PartySelectionModal
         isOpen={isPartyModalOpen}

@@ -439,6 +439,14 @@ function validateActiveCombat(value: unknown, errors: string[]): void {
   }
   if (!isFiniteNumber(value.currentTurnIndex) || value.currentTurnIndex < 0) {
     pushError(errors, 'activeCombat.currentTurnIndex', 'ожидалось неотрицательное число');
+  } else if (
+    !Number.isInteger(value.currentTurnIndex) ||
+    (Array.isArray(value.combatants) &&
+      (value.combatants.length === 0
+        ? value.isActive || value.currentTurnIndex !== 0
+        : value.currentTurnIndex >= value.combatants.length))
+  ) {
+    pushError(errors, 'activeCombat.currentTurnIndex', 'недопустимый индекс текущего хода');
   }
   if (!DICE_SYSTEMS.includes(value.diceSystem as string)) {
     pushError(errors, 'activeCombat.diceSystem', 'недопустимая система броска');

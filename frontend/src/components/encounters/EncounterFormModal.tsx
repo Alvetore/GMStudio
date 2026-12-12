@@ -91,10 +91,17 @@ export const EncounterFormModal: React.FC<Props> = ({
       setSoundAutoPlay(true);
       setSoundCrossfadeSec(1.5);
     }
-    setSelectedTemplateId(templates.length > 0 ? templates[0].id : '');
     setExpandedMonsterId(null);
     setError('');
-  }, [initialEncounter, isOpen, templates]);
+  }, [initialEncounter?.id, isOpen]);
+
+  useEffect(() => {
+    setSelectedTemplateId((current) =>
+      isOpen && templates.some((template) => template.id === current)
+        ? current
+        : templates[0]?.id ?? ''
+    );
+  }, [templates, isOpen]);
 
   const dialogRef = useDialogAccessibility(isOpen, onClose);
 
@@ -462,7 +469,7 @@ export const EncounterFormModal: React.FC<Props> = ({
                   disabled={!soundPresetId}
                   className="h-3.5 w-3.5 accent-amber-500"
                 />
-                Запускать при старте боя
+                Запускать при подготовке боя
               </label>
             </div>
 

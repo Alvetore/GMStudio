@@ -1,5 +1,23 @@
 import { Combatant, PartyMember } from '../types/combat';
 
+/** Reflect an explicit party HP edit only when the linked copies agree. */
+export function syncCombatHpWithMember(
+  combatants: Combatant[], before: PartyMember, after: PartyMember
+): Combatant[] | null {
+  if (before.currentHp === after.currentHp && before.maxHp === after.maxHp) return null;
+  const linked = combatants.filter((c) => c.sourcePartyMemberId === after.id);
+  if (!linked.length || linked.some((c) => c.hp.current !== linked[0].hp.current)) return null;
+  return combatants.map((c) => c.sourcePartyMemberId !== after.id ? c : {
+    ...c,
+    hp: {
+      ...c.hp,
+      current: after.currentHp,
+      max: before.maxHp === after.maxHp ? c.hp.max : after.maxHp,
+    },
+    isDefeated: after.currentHp <= 0,
+  });
+}
+
 /**
  * Copies combat HP back to party cards.
  * When a hero has several combatant copies, their HP is only applied while all

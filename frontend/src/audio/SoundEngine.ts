@@ -3,6 +3,7 @@
 import type { PresetSlot } from '../types';
 import { RemoteSoundEngine } from './RemoteEngine';
 import { getClientRole } from './clientRole';
+import { localApiUrl } from './androidBridge';
 
 export interface ChannelState {
   id: number;
@@ -81,6 +82,7 @@ class ChannelSlot {
   onStopComplete: (() => void) | null = null;
   onStateChange: (() => void) | null = null;
   private stopTimer: ReturnType<typeof setTimeout> | null = null;
+  private playRequest = 0;
 
   private dataArray: Uint8Array;
 
@@ -153,6 +155,7 @@ class ChannelSlot {
   }
 
   loadTrack(track: { id: string; title: string; filename: string; url?: string }, autoPlay: boolean = false) {
+    ++this.playRequest;
     if (this.stopTimer) {
       clearTimeout(this.stopTimer);
       this.stopTimer = null;
@@ -161,7 +164,9 @@ class ChannelSlot {
     this.title = track.title;
     this.filename = track.filename;
 
-    const audioUrl = track.url || `/api/audio/${encodeURIComponent(track.filename)}`;
+    const path = `/api/audio/${encodeURIComponent(track.filename)}`;
+    const audioUrl = track.url || localApiUrl(path);
+    this.audio.crossOrigin = !track.url && audioUrl !== path ? 'use-credentials' : 'anonymous';
     this.audio.src = audioUrl;
     this.audio.loop = this.loop;
     this.audio.playbackRate = this.playbackRate;
@@ -176,6 +181,7 @@ class ChannelSlot {
 
   async play() {
     if (!this.audio.src) return;
+    const request = ++this.playRequest;
     if (this.stopTimer) {
       clearTimeout(this.stopTimer);
       this.stopTimer = null;
@@ -184,18 +190,20 @@ class ChannelSlot {
     try {
       if (this.ctx.state === "suspended") {
         await this.ctx.resume();
+        if (request !== this.playRequest) return;
       }
       if (this.audio.ended) {
         this.audio.currentTime = 0;
       }
       await this.audio.play();
-      this.isPlaying = true;
+      if (request === this.playRequest) this.isPlaying = true;
     } catch (e) {
       console.warn(`Could not play slot ${this.id}:`, e);
     }
   }
 
   pause() {
+    ++this.playRequest;
     this.audio.pause();
     this.isPlaying = false;
   }
@@ -338,6 +346,7 @@ export class SoundEngine implements ISoundEngine {
   private listeners: ChannelCallback[] = [];
   private animationFrameId: number | null = null;
   private lastNotifyAt: number = 0;
+  private transition = 0;
 
   constructor(channelCount: number = 16) {
     this.totalChannels = channelCount;
@@ -538,11 +547,13 @@ export class SoundEngine implements ISoundEngine {
   }
 
   stopAll(fadeOutSec: number = 1.0) {
-    this.slots.forEach((s) => {
-      if (s.isPlaying) {
-        s.stop(fadeOutSec);
-      }
-    });
+    ++this.transition;
+    for (const slot of this.slots) {
+      if (slot.isPlaying) slot.stop(fadeOutSec);
+      // Cancel pending play/resume without rewinding an already paused track.
+      else slot.pause();
+    }
+    if (fadeOutSec <= 0) this.updateSoloMuteState();
     this.notifyListeners();
   }
 
@@ -563,6 +574,7 @@ export class SoundEngine implements ISoundEngine {
     crossfadeSec: number = 1.5,
     libraryTracks: TrackInput[] = []
   ) {
+    const transition = ++this.transition;
     // 1. If crossfade requested and something is currently playing, fade it out first
     const hasActivePlayback = this.slots.some((slot) => slot.isPlaying);
     if (crossfadeSec > 0 && hasActivePlayback) {
@@ -572,6 +584,7 @@ export class SoundEngine implements ISoundEngine {
         }
       }
       await new Promise((resolve) => setTimeout(resolve, crossfadeSec * 800));
+      if (transition !== this.transition) return;
     }
 
     // 2. Stop everything and restore effective gain for channels that are
@@ -631,6 +644,7 @@ export class SoundEngine implements ISoundEngine {
   }
 
   destroy() {
+    ++this.transition;
     if (this.animationFrameId !== null) {
       cancelAnimationFrame(this.animationFrameId);
       this.animationFrameId = null;

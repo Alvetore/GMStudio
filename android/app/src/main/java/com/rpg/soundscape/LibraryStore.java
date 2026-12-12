@@ -33,29 +33,26 @@ public class LibraryStore {
     private static final Set<String> AUDIO_EXTENSIONS = new HashSet<>(Arrays.asList(
             ".mp3", ".wav", ".ogg", ".flac", ".m4a", ".webm", ".aac", ".opus"));
     static final long MAX_IMPORT_BYTES = 8L * 1024 * 1024 * 1024;
+    private static final int MAX_METADATA_BYTES = 16 * 1024 * 1024;
 
     private final File audioDir;
     private final File libraryFile;
     private final File presetsFile;
-    private final Object lock = new Object();
+    private static final Object lock = new Object();
+    private final File root;
 
-    public LibraryStore(Context context) {
-        File root = new File(context.getFilesDir(), "local");
+    public LibraryStore(Context context) throws IOException {
+        root = new File(context.getFilesDir(), "local");
         audioDir = new File(root, "audio_library");
         File dataDir = new File(root, "data");
-        if (!audioDir.exists() && !audioDir.mkdirs()) {
-            Log.e(TAG, "Could not create audio directory: " + audioDir);
-        }
-        if (!dataDir.exists() && !dataDir.mkdirs()) {
-            Log.e(TAG, "Could not create data directory: " + dataDir);
-        }
         libraryFile = new File(dataDir, "library.json");
         presetsFile = new File(dataDir, "presets.json");
-        if (!libraryFile.exists()) {
-            writeText(libraryFile, "[]");
-        }
-        if (!presetsFile.exists()) {
-            writeText(presetsFile, "[]");
+        synchronized (lock) {
+            if ((!audioDir.isDirectory() && !audioDir.mkdirs())
+                    || (!dataDir.isDirectory() && !dataDir.mkdirs())) {
+                throw new IOException("Не удалось создать каталог библиотеки");
+            }
+            LibraryTransaction.recover(root);
         }
     }
 
@@ -63,13 +60,13 @@ public class LibraryStore {
         return audioDir;
     }
 
-    public JSONArray getTracks() {
+    public JSONArray getTracks() throws IOException {
         synchronized (lock) {
             return readArray(libraryFile);
         }
     }
 
-    public JSONArray getPresets() {
+    public JSONArray getPresets() throws IOException {
         synchronized (lock) {
             return readArray(presetsFile);
         }
@@ -97,7 +94,7 @@ public class LibraryStore {
         }
     }
 
-    public JSONObject getTrack(String id) {
+    public JSONObject getTrack(String id) throws IOException {
         synchronized (lock) {
             JSONArray tracks = readArray(libraryFile);
             for (int i = 0; i < tracks.length(); i++) {
@@ -132,18 +129,24 @@ public class LibraryStore {
             track.put("filesize", destination.length());
             track.put("date_added", nowIso());
         } catch (Exception e) {
+            destination.delete();
             throw new IOException("Не удалось создать метаданные трека", e);
         }
 
         synchronized (lock) {
-            JSONArray tracks = readArray(libraryFile);
-            tracks.put(track);
-            writeArray(libraryFile, tracks);
+            try {
+                JSONArray tracks = readArray(libraryFile);
+                tracks.put(track);
+                writeArray(libraryFile, tracks);
+            } catch (IOException e) {
+                destination.delete();
+                throw e;
+            }
         }
         return track;
     }
 
-    public boolean updateTrack(String id, JSONObject patch) {
+    public boolean updateTrack(String id, JSONObject patch) throws IOException {
         synchronized (lock) {
             JSONArray tracks = readArray(libraryFile);
             for (int i = 0; i < tracks.length(); i++) {
@@ -174,7 +177,7 @@ public class LibraryStore {
         }
     }
 
-    public boolean deleteTrack(String id) {
+    public boolean deleteTrack(String id) throws IOException {
         synchronized (lock) {
             JSONArray tracks = readArray(libraryFile);
             JSONArray kept = new JSONArray();
@@ -194,46 +197,80 @@ public class LibraryStore {
                 return false;
             }
             File file = getAudioFile(filename);
-            if (file != null && file.isFile()) {
-                //noinspection ResultOfMethodCallIgnored
-                file.delete();
-            }
             writeArray(libraryFile, kept);
+            if (file != null && file.isFile() && !file.delete()) {
+                writeArray(libraryFile, tracks);
+                throw new IOException("Не удалось удалить аудиофайл");
+            }
             return true;
         }
     }
 
-    public JSONObject savePreset(JSONObject preset) {
+    private static void validatePreset(JSONObject preset) {
+        JSONArray slots = preset.optJSONArray("slots");
+        if (!(preset.opt("name") instanceof String) || preset.optString("name").trim().isEmpty()
+                || slots == null || !stringsOnly(preset, "id", "description", "category", "icon")) {
+            throw new IllegalArgumentException("Некорректный пресет");
+        }
+        for (int i = 0; i < slots.length(); i++) {
+            JSONObject slot = slots.optJSONObject(i);
+            if (slot == null || !(slot.opt("slotIndex") instanceof Number)
+                    || !inRange(slot, "slotIndex", 0, 15)
+                    || slot.optDouble("slotIndex") != slot.optInt("slotIndex")
+                    || !stringsOnly(slot, "trackId", "title", "filename")
+                    || !inRange(slot, "volume", 0, 1)
+                    || !inRange(slot, "pan", -1, 1)
+                    || !inRange(slot, "playbackRate", 0.25, 4)
+                    || (slot.has("active") && !(slot.opt("active") instanceof Boolean))
+                    || (slot.has("loop") && !(slot.opt("loop") instanceof Boolean))) {
+                throw new IllegalArgumentException("Некорректный канал пресета");
+            }
+        }
+    }
+
+    private static boolean stringsOnly(JSONObject object, String... keys) {
+        for (String key : keys) {
+            if (!object.isNull(key) && !(object.opt(key) instanceof String)) return false;
+        }
+        return true;
+    }
+
+    private static boolean inRange(JSONObject object, String key, double min, double max) {
+        return !object.has(key) || (object.opt(key) instanceof Number
+                && object.optDouble(key) >= min && object.optDouble(key) <= max);
+    }
+
+    private static void mergePreset(JSONArray presets, JSONObject preset) throws IOException {
+        validatePreset(preset);
+        try {
+            String id = preset.isNull("id") ? "" : preset.optString("id");
+            if (id.isEmpty()) {
+                id = "preset-" + UUID.randomUUID().toString().substring(0, 8);
+                preset.put("id", id);
+            }
+            for (int i = 0; i < presets.length(); i++) {
+                JSONObject item = presets.optJSONObject(i);
+                if (item != null && id.equals(item.optString("id"))) {
+                    presets.put(i, preset);
+                    return;
+                }
+            }
+            presets.put(preset);
+        } catch (org.json.JSONException e) {
+            throw new IOException("Не удалось обновить пресет", e);
+        }
+    }
+
+    public JSONObject savePreset(JSONObject preset) throws IOException {
         synchronized (lock) {
             JSONArray presets = readArray(presetsFile);
-            try {
-                String id = preset.optString("id", "");
-                if (id.isEmpty()) {
-                    id = "preset-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
-                    preset.put("id", id);
-                }
-                int existing = -1;
-                for (int i = 0; i < presets.length(); i++) {
-                    JSONObject item = presets.optJSONObject(i);
-                    if (item != null && id.equals(item.optString("id"))) {
-                        existing = i;
-                        break;
-                    }
-                }
-                if (existing >= 0) {
-                    presets.put(existing, preset);
-                } else {
-                    presets.put(preset);
-                }
-                writeArray(presetsFile, presets);
-            } catch (Exception e) {
-                Log.w(TAG, "Could not save preset", e);
-            }
+            mergePreset(presets, preset);
+            writeArray(presetsFile, presets);
             return preset;
         }
     }
 
-    public boolean deletePreset(String id) {
+    public boolean deletePreset(String id) throws IOException {
         synchronized (lock) {
             JSONArray presets = readArray(presetsFile);
             JSONArray kept = new JSONArray();
@@ -242,8 +279,8 @@ public class LibraryStore {
                 JSONObject item = presets.optJSONObject(i);
                 if (item != null && id.equals(item.optString("id"))) {
                     removed = true;
-                } else if (item != null) {
-                    kept.put(item);
+                } else {
+                    kept.put(presets.opt(i));
                 }
             }
             writeArray(presetsFile, kept);
@@ -251,132 +288,100 @@ public class LibraryStore {
         }
     }
 
-    /**
-     * Import the ZIP produced by the desktop /api/library/export endpoint.
-     */
+    /** Unpack and validate everything before publishing any replacements. */
     public ImportResult importZip(InputStream input) throws IOException {
-        JSONArray importedTracks = null;
-        JSONArray importedPresets = null;
-        int audioFiles = 0;
-        long totalBytes = 0;
-
-        try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(input))) {
-            ZipEntry entry;
-            while ((entry = zip.getNextEntry()) != null) {
-                if (entry.isDirectory()) {
-                    continue;
-                }
-                String name = entry.getName().replace('\\', '/');
-                if ("library.json".equals(name)) {
-                    importedTracks = new JSONArray(readText(zip));
-                } else if ("presets.json".equals(name)) {
-                    importedPresets = new JSONArray(readText(zip));
-                } else if (name.startsWith("audio/")) {
-                    String base = new File(name).getName();
-                    if (!AUDIO_EXTENSIONS.contains(extension(base))) {
-                        continue;
-                    }
-                    File destination = new File(audioDir, base);
-                    File temp = new File(audioDir, base + ".part");
-                    long copied = copyStream(zip, temp, MAX_IMPORT_BYTES - totalBytes);
-                    totalBytes += copied;
-                    if (totalBytes > MAX_IMPORT_BYTES) {
-                        //noinspection ResultOfMethodCallIgnored
-                        temp.delete();
-                        throw new IOException("Библиотека слишком большая для переноса");
-                    }
-                    if (!temp.renameTo(destination)) {
-                        //noinspection ResultOfMethodCallIgnored
-                        destination.delete();
-                        if (!temp.renameTo(destination)) {
-                            //noinspection ResultOfMethodCallIgnored
-                            temp.delete();
-                            throw new IOException("Не удалось сохранить " + base);
-                        }
-                    }
-                    audioFiles += 1;
-                }
-            }
-        } catch (org.json.JSONException e) {
-            throw new IOException("Повреждённый файл библиотеки", e);
-        }
-
-        int tracks = 0;
-        int presets = 0;
         synchronized (lock) {
-            JSONArray library = readArray(libraryFile);
-            if (importedTracks != null) {
-                for (int i = 0; i < importedTracks.length(); i++) {
-                    JSONObject imported = importedTracks.optJSONObject(i);
-                    if (imported == null || mergeTrack(library, imported)) {
-                        tracks += imported == null ? 0 : 1;
-                    } else {
-                        tracks += 0;
-                    }
-                }
-                writeArray(libraryFile, library);
-            }
-
-            JSONArray existingPresets = readArray(presetsFile);
-            if (importedPresets != null) {
-                for (int i = 0; i < importedPresets.length(); i++) {
-                    JSONObject imported = importedPresets.optJSONObject(i);
-                    if (imported == null) {
-                        continue;
-                    }
-                    try {
-                        String id = imported.optString("id", "");
-                        if (id.isEmpty()) {
-                            id = "preset-" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
-                            imported.put("id", id);
-                        }
-                        int existing = -1;
-                        for (int j = 0; j < existingPresets.length(); j++) {
-                            JSONObject item = existingPresets.optJSONObject(j);
-                            if (item != null && id.equals(item.optString("id"))) {
-                                existing = j;
-                                break;
+            try (LibraryTransaction tx = new LibraryTransaction(root)) {
+                JSONObject manifest = null;
+                JSONArray tracks = null;
+                JSONArray presets = null;
+                Set<String> audio = new HashSet<>();
+                long remaining = MAX_IMPORT_BYTES;
+                try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(input))) {
+                    ZipEntry entry;
+                    while ((entry = zip.getNextEntry()) != null) {
+                        String name = entry.getName();
+                        if (entry.isDirectory()) continue;
+                        if ("manifest.json".equals(name) && manifest == null) {
+                            manifest = new JSONObject(readText(zip));
+                        } else if ("library.json".equals(name) && tracks == null) {
+                            tracks = new JSONArray(readText(zip));
+                        } else if ("presets.json".equals(name) && presets == null) {
+                            presets = new JSONArray(readText(zip));
+                        } else if (name.startsWith("audio/")) {
+                            String filename = name.substring("audio/".length());
+                            File destination = getAudioFile(filename);
+                            if (destination == null || !audio.add(filename)) {
+                                throw new IOException("Некорректное или повторное имя аудиофайла");
                             }
-                        }
-                        if (existing >= 0) {
-                            existingPresets.put(existing, imported);
+                            long copied = copyStream(zip, tx.stage(destination), remaining);
+                            if (copied == 0) throw new IOException("Пустой аудиофайл");
+                            remaining -= copied;
                         } else {
-                            existingPresets.put(imported);
+                            throw new IOException("Неожиданная запись в архиве библиотеки");
                         }
-                        presets += 1;
-                    } catch (Exception e) {
-                        Log.w(TAG, "Skipping malformed preset", e);
                     }
                 }
-                writeArray(presetsFile, existingPresets);
+                if (manifest == null || !"rpg-soundscape-library".equals(manifest.optString("format"))
+                        || manifest.optInt("version") != 1 || tracks == null || presets == null
+                        || manifest.optInt("tracks", -1) != tracks.length()
+                        || manifest.optInt("presets", presets.length()) != presets.length()
+                        || audio.size() != tracks.length()) {
+                    throw new IOException("Некорректный или неполный архив библиотеки");
+                }
+
+                JSONArray library = readArray(libraryFile);
+                Set<String> ids = new HashSet<>();
+                for (int i = 0; i < tracks.length(); i++) {
+                    JSONObject track = tracks.getJSONObject(i);
+                    String filename = track.getString("filename");
+                    if (!audio.remove(filename) || !stringsOnly(track, "id", "title", "category", "source", "date_added")
+                            || !inRange(track, "duration", 0, Double.MAX_VALUE)
+                            || (!track.isNull("id") && !ids.add(track.optString("id")))
+                            || !mergeTrack(library, track, tx.stage(getAudioFile(filename)))) {
+                        throw new IOException("Ошибка проверки трека " + filename);
+                    }
+                }
+                JSONArray existingPresets = readArray(presetsFile);
+                for (int i = 0; i < presets.length(); i++) {
+                    mergePreset(existingPresets, presets.getJSONObject(i));
+                }
+                writeArray(tx.stage(libraryFile), library);
+                writeArray(tx.stage(presetsFile), existingPresets);
+                tx.commit();
+                return new ImportResult(tracks.length(), presets.length(), tracks.length());
+            } catch (org.json.JSONException | IllegalArgumentException e) {
+                throw new IOException("Повреждённый файл библиотеки", e);
             }
         }
-
-        return new ImportResult(tracks, presets, audioFiles);
     }
 
-    private boolean mergeTrack(JSONArray library, JSONObject imported) {
+    private boolean mergeTrack(JSONArray library, JSONObject imported, File audio) {
         try {
             String filename = imported.optString("filename", "");
-            File audio = getAudioFile(filename);
-            if (filename.isEmpty() || audio == null || !audio.isFile()) {
+            if (filename.isEmpty() || !audio.isFile()
+                    || !inRange(imported, "filesize", audio.length(), audio.length())) {
                 return false;
             }
-            String id = imported.optString("id", "");
+            String id = imported.isNull("id") ? "" : imported.optString("id");
             if (id.isEmpty()) {
                 id = UUID.randomUUID().toString();
                 imported.put("id", id);
             }
-            if (!imported.has("title") || imported.optString("title").isEmpty()) {
+            if (imported.isNull("title") || imported.optString("title").isEmpty()) {
                 imported.put("title", titleFromFilename(filename));
             }
-            if (!imported.has("category")) {
+            if (imported.isNull("category")) {
                 imported.put("category", "General");
             }
             if (!imported.has("tags") || imported.optJSONArray("tags") == null) {
                 imported.put("tags", new JSONArray());
             }
-            if (!imported.has("source")) {
+            JSONArray tags = imported.getJSONArray("tags");
+            for (int i = 0; i < tags.length(); i++) {
+                if (!(tags.opt(i) instanceof String)) return false;
+            }
+            if (imported.isNull("source")) {
                 imported.put("source", "local");
             }
             imported.put("filename", filename);
@@ -384,7 +389,7 @@ public class LibraryStore {
             if (!imported.has("duration")) {
                 imported.put("duration", 0);
             }
-            if (!imported.has("date_added")) {
+            if (imported.isNull("date_added")) {
                 imported.put("date_added", nowIso());
             }
 
@@ -395,8 +400,8 @@ public class LibraryStore {
                     continue;
                 }
                 if (id.equals(item.optString("id")) || filename.equals(item.optString("filename"))) {
+                    if (existing >= 0) return false;
                     existing = i;
-                    break;
                 }
             }
             if (existing >= 0) {
@@ -411,60 +416,47 @@ public class LibraryStore {
         }
     }
 
-    private JSONArray readArray(File file) {
+    private static JSONArray readArray(File file) throws IOException {
+        if (!file.exists()) return new JSONArray();
         try {
-            String text = readText(file).trim();
-            return text.isEmpty() ? new JSONArray() : new JSONArray(text);
-        } catch (Exception e) {
-            Log.w(TAG, "Could not read " + file.getName(), e);
-            return new JSONArray();
+            return new JSONArray(readText(file));
+        } catch (org.json.JSONException e) {
+            throw new IOException("Повреждён файл " + file.getName(), e);
         }
     }
 
-    private void writeArray(File file, JSONArray array) {
+    private static void writeArray(File file, JSONArray array) throws IOException {
+        File temp = new File(file.getParentFile(), file.getName() + ".tmp");
         try {
-            writeText(file, array.toString(2));
-        } catch (Exception e) {
-            Log.e(TAG, "Could not write " + file.getName(), e);
+            byte[] bytes = array.toString(2).getBytes(StandardCharsets.UTF_8);
+            if (bytes.length > MAX_METADATA_BYTES) throw new IOException("Слишком большой файл метаданных");
+            try (FileOutputStream out = new FileOutputStream(temp)) {
+                out.write(bytes);
+                out.getFD().sync();
+            }
+            LibraryTransaction.move(temp, file);
+        } catch (org.json.JSONException e) {
+            throw new IOException("Не удалось записать " + file.getName(), e);
+        } finally {
+            if (temp.isFile() && !temp.delete()) Log.w(TAG, "Cannot remove " + temp.getName());
         }
     }
 
     private static String readText(File file) throws IOException {
         try (InputStream input = new FileInputStream(file)) {
-            return new String(readAll(input), StandardCharsets.UTF_8);
+            return readText(input);
         }
     }
 
     private static String readText(InputStream input) throws IOException {
-        return new String(readAll(input), StandardCharsets.UTF_8);
-    }
-
-    private static byte[] readAll(InputStream input) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buffer = new byte[32 * 1024];
         int read;
         while ((read = input.read(buffer)) != -1) {
+            if (out.size() + read > MAX_METADATA_BYTES) throw new IOException("Слишком большой файл метаданных");
             out.write(buffer, 0, read);
         }
-        return out.toByteArray();
-    }
-
-    private static void writeText(File file, String text) {
-        File temp = new File(file.getParentFile(), file.getName() + ".tmp");
-        try (FileOutputStream out = new FileOutputStream(temp)) {
-            out.write(text.getBytes(StandardCharsets.UTF_8));
-            out.getFD().sync();
-        } catch (IOException e) {
-            Log.e(TAG, "Could not write temp file", e);
-            return;
-        }
-        if (!temp.renameTo(file)) {
-            //noinspection ResultOfMethodCallIgnored
-            file.delete();
-            if (!temp.renameTo(file)) {
-                Log.e(TAG, "Could not replace " + file.getName());
-            }
-        }
+        return out.toString("UTF-8");
     }
 
     private static void copyFile(File source, File destination) throws IOException {
@@ -488,8 +480,9 @@ public class LibraryStore {
             byte[] buffer = new byte[64 * 1024];
             int read;
             while ((read = input.read(buffer)) != -1) {
+                if (Thread.currentThread().isInterrupted()) throw new IOException("Перенос отменён");
                 total += read;
-                if (limit > 0 && total > limit) {
+                if (total > limit) {
                     throw new IOException("Библиотека слишком большая для переноса");
                 }
                 output.write(buffer, 0, read);

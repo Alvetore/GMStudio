@@ -365,6 +365,14 @@ describe('CombatTrackerView turn handling', () => {
     );
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
+    const remaining = state({isActive: true, combatants: [
+      combatant({id:'b', name:'Второй'}), combatant({id:'c', name:'Третий'}),
+    ]});
+    rerender(<CombatTrackerView combatState={remaining} onUpdateCombatState={onUpdate}
+      party={[]} templates={[]} encounters={[]} />);
+    fireEvent.keyDown(document.body, { key: ' ', code: 'Space' });
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ currentTurnIndex: 1 }));
+
     rerender(
       <CombatTrackerView
         combatState={initialState}
@@ -374,6 +382,7 @@ describe('CombatTrackerView turn handling', () => {
         encounters={[]}
       />
     );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Урон/Хил' }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
 

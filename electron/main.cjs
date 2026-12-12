@@ -38,6 +38,7 @@ function getRootDir() {
 
 const ROOT_DIR = getRootDir();
 const PREFERRED_PORT = 8000;
+const UI_ORIGIN = `http://127.0.0.1:${PREFERRED_PORT}`;
 // The backend actually binds this port; it changes when 8000 is taken.
 let backendPort = PREFERRED_PORT;
 
@@ -194,7 +195,7 @@ function isPortFree(port) {
 }
 
 // Mirrors run.py find_available_port: when another program holds 8000 the
-// backend cannot bind it, so the window and QR link must use the next port.
+// backend and QR link use the next port. The window keeps its storage origin.
 async function findAvailablePort(preferredPort = PREFERRED_PORT, attempts = 10) {
   for (let port = preferredPort; port < preferredPort + attempts; port++) {
     if (await isPortFree(port)) return port;
@@ -410,10 +411,33 @@ function createWindow() {
     },
   });
 
-  const tokenQuery = backendToken ? `?token=${encodeURIComponent(backendToken)}` : '';
+  const query = new URLSearchParams({ token: backendToken });
+  if (backendPort !== PREFERRED_PORT) {
+    // Chromium keys localStorage by origin. Keep the historical URL even
+    // when the backend had to bind a different port.
+    const session = mainWindow.webContents.session;
+    query.set('wsPort', String(backendPort));
+    session.protocol.handle('http', (request) => {
+      const target = new URL(request.url);
+      if (target.origin !== UI_ORIGIN) {
+        return session.fetch(request, { bypassCustomProtocolHandlers: true });
+      }
+      target.port = String(backendPort);
+      const headers = new Headers(request.headers);
+      headers.delete('host');
+      headers.set('X-RPG-Token', backendToken);
+      return session.fetch(target.href, {
+        bypassCustomProtocolHandlers: true,
+        method: request.method,
+        headers,
+        body: request.body,
+        duplex: 'half',
+      });
+    });
+  }
   const loadApp = () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.loadURL(`http://127.0.0.1:${backendPort}/${tokenQuery}`);
+      mainWindow.loadURL(`${UI_ORIGIN}/?${query}`);
     }
   };
 
@@ -431,7 +455,7 @@ function createWindow() {
     try {
       const parsed = new URL(rawUrl);
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
-      if (parsed.origin === `http://127.0.0.1:${backendPort}`) return;
+      if (parsed.origin === UI_ORIGIN) return;
       void shell.openExternal(parsed.toString()).catch((err) => {
         console.error('Failed to open external URL:', err);
       });
@@ -447,7 +471,7 @@ function createWindow() {
     return { action: 'deny' };
   });
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith(`http://127.0.0.1:${backendPort}`)) {
+    if (!url.startsWith(UI_ORIGIN + '/')) {
       event.preventDefault();
       openSafeExternal(url);
     }

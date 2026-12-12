@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ActiveCombatState, Combatant, Condition } from '../types/combat';
+import { sortCombatantsPreservingTurn } from './combatUtils';
 import {
   applyMoveOrder,
   applyNextTurn,
@@ -39,6 +40,21 @@ function state(overrides: Partial<ActiveCombatState> = {}): ActiveCombatState {
 }
 
 describe('buildStartCombat', () => {
+  it('preserves the postponed turns of this round when a reinforcement joins', () => {
+    const group = [20, 15, 10, 5].map((initiative, i) =>
+      combatant({id: String(i), name: String(i), initiative}));
+    const delayed = applyToggleDelay(applyToggleDelay(state({combatants: group}), '0'), '1');
+    const {sortedCombatants, nextTurnIndex} = sortCombatantsPreservingTurn(
+      [...delayed.combatants, combatant({id: 'new', name: 'new', initiative: 4})],
+      delayed.currentTurnIndex, true);
+    let fight = {...delayed, combatants: sortedCombatants, currentTurnIndex: nextTurnIndex};
+    for (const id of ['2', '3', 'new', '0', '1']) {
+      expect(fight.round).toBe(1);
+      expect(fight.combatants[fight.currentTurnIndex].id).toBe(id);
+      fight = applyNextTurn(fight);
+    }
+    expect(fight.round).toBe(2);
+  });
   it('starts on the first eligible combatant and clears prep delay flags', () => {
     const delayed = combatant({ id: 'delayed', name: 'Задержанный', initiative: 20, isDelayed: true });
     const defeated = combatant({ id: 'dead', name: 'Поверженный', initiative: 15, isDefeated: true });

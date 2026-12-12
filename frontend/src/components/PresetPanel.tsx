@@ -20,9 +20,12 @@ import {
 import { Preset, PresetSlot, AudioTrack } from '../types';
 import { ChannelState, getSoundEngine } from '../audio/SoundEngine';
 import { saveTextFile } from '../utils/fileDownload';
+import { isPreset } from '../utils/presetValidation';
+import { apiFetch } from '../audio/androidBridge';
 
 interface PresetPanelProps {
   presets: Preset[];
+  brokenPresetIds: string[];
   channels: ChannelState[];
   library: AudioTrack[];
   onRefreshPresets: () => void;
@@ -31,6 +34,7 @@ interface PresetPanelProps {
 
 export const PresetPanel: React.FC<PresetPanelProps> = ({
   presets,
+  brokenPresetIds,
   channels,
   library,
   onRefreshPresets,
@@ -92,7 +96,7 @@ export const PresetPanel: React.FC<PresetPanelProps> = ({
     };
 
     try {
-      const res = await fetch('/api/presets', {
+      const res = await apiFetch('/api/presets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newPreset)
@@ -116,13 +120,15 @@ export const PresetPanel: React.FC<PresetPanelProps> = ({
     }
   };
 
-  const handleDeletePreset = async (preset: Preset) => {
+  const handleDeletePreset = async (preset: Pick<Preset, 'id' | 'name'>) => {
     if (window.confirm(`Удалить пресет "${preset.name}"?`)) {
       try {
-        await fetch(`/api/presets/${preset.id}`, { method: 'DELETE' });
+        const response = await apiFetch(`/api/presets/${encodeURIComponent(preset.id)}`, { method: 'DELETE' });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
         onRefreshPresets();
       } catch (err) {
         console.error('Failed to delete preset:', err);
+        alert('Не удалось удалить пресет.');
       }
     }
   };
@@ -146,9 +152,13 @@ export const PresetPanel: React.FC<PresetPanelProps> = ({
           alert('Некорректный формат: ожидается JSON-массив пресетов.');
           return;
         }
+        if (!imported.every(isPreset)) {
+          alert('В файле есть некорректные пресеты или каналы. Импорт отменён.');
+          return;
+        }
         let failed = 0;
         for (const p of imported) {
-          const res = await fetch('/api/presets', {
+          const res = await apiFetch('/api/presets', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(p)
@@ -290,6 +300,14 @@ export const PresetPanel: React.FC<PresetPanelProps> = ({
       )}
 
       {/* Presets Grid */}
+      {brokenPresetIds.map((id) => (
+        <div key={id} role="alert" className="rpg-card flex flex-wrap items-center gap-3 p-3 text-amber-300">
+          Повреждённая сцена {id}
+          <button type="button" className="rpg-btn" onClick={() => handleDeletePreset({id, name: id})}>
+            Удалить повреждённую сцену
+          </button>
+        </div>
+      ))}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
         {presets.map((preset) => {
           const isActive = activePresetId === preset.id;

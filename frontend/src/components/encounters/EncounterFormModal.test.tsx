@@ -37,6 +37,16 @@ function encounter(): Encounter {
 }
 
 describe('EncounterFormModal per-instance notes', () => {
+  it('keeps the draft when the template list refreshes', async () => {
+    const user = userEvent.setup();
+    const props = {isOpen: true, onClose: vi.fn(), onSave: vi.fn(),
+      initialEncounter: encounter(), soundPresets, onCreatePresetFromMixer};
+    const {rerender} = render(<EncounterFormModal {...props} templates={[]} />);
+    const title = screen.getByDisplayValue('Засада');
+    await user.type(title, ' на мосту');
+    rerender(<EncounterFormModal {...props} templates={[]} />);
+    expect(title).toHaveValue('Засада на мосту');
+  });
   it('splits a group and keeps separate notes for each instance', async () => {
     const user = userEvent.setup();
     const onSave = vi.fn();

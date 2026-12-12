@@ -71,5 +71,11 @@ export function getWebSocketUrl(role: ClientRole): string {
   if (token) {
     params.set('token', token);
   }
-  return `${protocol}//${window.location.host}/ws?${params.toString()}`;
+  // Electron intercepts HTTP for a busy port, but WebSockets connect directly.
+  const endpoint = new URL(window.location.href);
+  const fallback = endpoint.searchParams.get('wsPort');
+  if (endpoint.origin === 'http://127.0.0.1:8000' && fallback && /^800[1-9]$/.test(fallback)) {
+    endpoint.port = fallback;
+  }
+  return `${protocol}//${endpoint.host}/ws?${params.toString()}`;
 }

@@ -29,7 +29,11 @@ export class ErrorBoundary extends React.Component<Props, State> {
     if (!window.confirm('Сбросить все локальные данные к демонстрационным и перезагрузить страницу?')) {
       return;
     }
-    Storage.resetToDefaults();
+    const result = Storage.resetToDefaults();
+    if (!result.success) {
+      this.setState({ error: new Error(result.error || 'Не удалось сбросить данные') });
+      return;
+    }
     window.location.reload();
   };
 

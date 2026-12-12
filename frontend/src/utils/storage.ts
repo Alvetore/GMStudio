@@ -13,7 +13,7 @@ import {
 } from './defaultData';
 import { validateImportData } from './importValidation';
 
-const STORAGE_KEYS = {
+export const STORAGE_KEYS = {
   TEMPLATES: 'dnd_init_templates_v1',
   PARTY: 'dnd_init_party_v1',
   ENCOUNTERS: 'dnd_init_encounters_v1',
@@ -128,10 +128,13 @@ function migrateLegacyEncounters(encounters: Encounter[]): {
   return { encounters: changed ? migrated : encounters, changed };
 }
 
-// Safe JSON Parse
+// Failed writes remain part of the current session, including exports and
+// custom conditions whose editor can unmount before the user makes a backup.
+const unsaved = new Map<string, string>();
+
 function safeParse<T>(key: string, fallback: T): T {
   try {
-    const data = localStorage.getItem(key);
+    const data = unsaved.get(key) ?? localStorage.getItem(key);
     return data ? (JSON.parse(data) as T) : fallback;
   } catch (err) {
     console.error(`Error loading key "${key}" from localStorage:`, err);
@@ -140,10 +143,14 @@ function safeParse<T>(key: string, fallback: T): T {
 }
 
 function safeSave<T>(key: string, data: T): boolean {
+  let serialized: string | undefined;
   try {
-    localStorage.setItem(key, JSON.stringify(data));
+    serialized = JSON.stringify(data);
+    localStorage.setItem(key, serialized);
+    unsaved.delete(key);
     return true;
   } catch (err) {
+    if (serialized !== undefined) unsaved.set(key, serialized);
     console.error(`Error saving key "${key}" to localStorage:`, err);
     saveErrorListeners.forEach((handler) => handler(key, err));
     return false;
@@ -169,7 +176,7 @@ export function onStorageSaveError(handler: SaveErrorHandler): () => void {
 // Distinguishes "key never existed" from "user saved an empty array".
 function hasStoredValue(key: string): boolean {
   try {
-    return localStorage.getItem(key) !== null;
+    return unsaved.has(key) || localStorage.getItem(key) !== null;
   } catch (err) {
     console.error(`Error reading key "${key}" from localStorage:`, err);
     return false;
@@ -250,8 +257,7 @@ export const Storage = {
       party: this.getParty(),
       encounters: this.getEncounters(),
       customConditions: this.getCustomConditions(),
-      // Keep the key even when there is no active combat: on import an explicit
-      // null means "clear the current fight", while a missing key would keep it.
+      // Include a cleared fight explicitly in the full snapshot.
       activeCombat: this.getCombatState(),
     };
     return JSON.stringify(exportData, null, 2);
@@ -299,18 +305,25 @@ export const Storage = {
         [STORAGE_KEYS.COMBAT, JSON.stringify(data.activeCombat ?? null)],
       ];
 
-      const previous = new Map<string, string | null>();
+      const written: Array<[string, string | null]> = [];
       try {
-        for (const [key] of nextValues) previous.set(key, localStorage.getItem(key));
-        for (const [key, value] of nextValues) localStorage.setItem(key, value);
+        for (const [key, value] of nextValues) {
+          const previous = localStorage.getItem(key);
+          if (previous === value) continue;
+          localStorage.setItem(key, value);
+          written.push([key, previous]);
+        }
       } catch (error: unknown) {
-        // Roll back a partially written import when localStorage is full or
-        // unavailable, and tell the user instead of reporting a false success.
-        for (const [key, value] of previous) {
+        // Reverse the successful writes so each intermediate snapshot fits
+        // the same quota as it did on the way in.
+        let incomplete = false;
+        for (const [key, value] of written.reverse()) {
           try {
             if (value === null) localStorage.removeItem(key);
             else localStorage.setItem(key, value);
           } catch {
+            incomplete = true;
+            if (!unsaved.has(key)) unsaved.set(key, value ?? (key === STORAGE_KEYS.COMBAT ? 'null' : '[]'));
             console.error(`Failed to roll back localStorage key "${key}"`);
           }
         }
@@ -318,21 +331,24 @@ export const Storage = {
           success: false,
           error: `Не удалось сохранить данные: ${
             error instanceof Error ? error.message : 'ошибка localStorage'
-          }`,
+          }` + (incomplete ? '. Не все исходные данные восстановлены. Скачайте резервную копию до перезагрузки.' : ''),
         };
       }
 
+      unsaved.clear();
       return { success: true };
     } catch (e: unknown) {
       return { success: false, error: e instanceof Error ? e.message : 'Ошибка разбора JSON' };
     }
   },
 
-  resetToDefaults(): void {
-    this.saveTemplates(DEFAULT_TEMPLATES);
-    this.saveParty(DEFAULT_PARTY);
-    this.saveEncounters(DEFAULT_ENCOUNTERS);
-    this.saveCombatState(null);
-    this.saveCustomConditions([]);
+  resetToDefaults() {
+    return this.importAll(JSON.stringify({
+      templates: DEFAULT_TEMPLATES,
+      party: DEFAULT_PARTY,
+      encounters: DEFAULT_ENCOUNTERS,
+      activeCombat: null,
+      customConditions: [],
+    }));
   },
 };

@@ -2,6 +2,7 @@ export type AndroidMode = 'local' | 'remote';
 
 interface RPGAndroidBridge {
   getMode(): string;
+  getLocalPort?(): number;
   getVersion(): string;
   scanRemote(): void;
   scanTransfer(): void;
@@ -31,6 +32,21 @@ export function getAndroidMode(): AndroidMode {
 
 export function isAndroidLocalMode(): boolean {
   return isAndroidShell() && getAndroidMode() === 'local';
+}
+
+// Keep the WebView on the original origin even when the audio server had
+// to choose a different port. Other clients use same-origin URLs as usual.
+export function localApiUrl(path: string): string {
+  if (window.location.origin === 'http://127.0.0.1:8765' && isAndroidLocalMode()) {
+    const port = window.RPGAndroid?.getLocalPort?.();
+    if (port && port !== 8765) return `http://127.0.0.1:${port}${path}`;
+  }
+  return path;
+}
+
+export function apiFetch(path: string, options?: RequestInit): Promise<Response> {
+  const url = localApiUrl(path);
+  return url === path ? fetch(path, options) : fetch(url, { ...options, credentials: 'include' });
 }
 
 export function scanAndroidRemote(): void {

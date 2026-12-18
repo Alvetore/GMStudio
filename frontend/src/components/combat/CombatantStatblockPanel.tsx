@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Combatant, CombatStatblock, CreatureTemplate } from '../../types/combat';
+import { Combatant, CombatStatblock, CreatureTemplate, PartyMember } from '../../types/combat';
 import { getCreatureTypeMeta } from '../../utils/creatureType';
 import { parseDiceFormula, rollD20WithModifier } from '../../utils/dice';
 import {
@@ -17,6 +17,8 @@ import {
   BookOpen,
   Dices,
   ExternalLink,
+  Eye,
+  FileText,
   Footprints,
   Heart,
   Loader2,
@@ -25,6 +27,7 @@ import {
   ShieldAlert,
   Sparkles,
   Swords,
+  User,
   X,
   Zap,
 } from 'lucide-react';
@@ -40,6 +43,7 @@ interface RollResult {
 interface StatblockPanelProps {
   combatant: Combatant;
   linkedTemplate?: CreatureTemplate;
+  linkedPartyMember?: PartyMember;
   onLogRoll?: (message: string) => void;
   onAdjustHp?: (combatant: Combatant) => void;
   onAddCondition?: (combatant: Combatant) => void;
@@ -56,6 +60,7 @@ function formatMod(mod: number): string {
 export const CombatantStatblockPanel: React.FC<StatblockPanelProps> = ({
   combatant,
   linkedTemplate,
+  linkedPartyMember,
   onLogRoll,
   onAdjustHp,
   onAddCondition,
@@ -164,9 +169,24 @@ export const CombatantStatblockPanel: React.FC<StatblockPanelProps> = ({
       statblock?.damageImmunities ||
       statblock?.conditionImmunities
   );
+  const effectiveCr = combatant.cr || linkedTemplate?.cr;
+  const isPlayer = combatant.type === 'player' || Boolean(linkedPartyMember);
+  const partyNotes = linkedPartyMember?.notes?.trim() || '';
+  const combatNotes = combatant.notes?.trim() || '';
+  const hasDistinctCombatNotes = Boolean(partyNotes && combatNotes && partyNotes !== combatNotes);
+  const primaryPlayerNotes = isPlayer ? (partyNotes || combatNotes) : '';
+  const hasPlayerInfo = Boolean(
+    isPlayer &&
+      (linkedPartyMember?.playerName ||
+        linkedPartyMember?.passivePerception !== undefined ||
+        primaryPlayerNotes)
+  );
 
   return (
-    <div className="bg-slate-900/90 border border-slate-800 rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[calc(100vh-8rem)]">
+    <div className="bg-slate-900/90 border border-slate-800 rounded-2xl shadow-xl overflow-hidden flex flex-col max-h-[calc(100dvh-7.5rem)]">
+      {linkedPartyMember?.color && (
+        <div className="h-1 w-full shrink-0" style={{ backgroundColor: linkedPartyMember.color }} />
+      )}
       {/* Header */}
       <div className="px-4 py-3 border-b border-slate-800 bg-slate-950/60 flex items-start justify-between gap-2">
         <div className="min-w-0">
@@ -181,9 +201,9 @@ export const CombatantStatblockPanel: React.FC<StatblockPanelProps> = ({
             >
               {typeMeta.combatLabel}
             </span>
-            {linkedTemplate?.cr && (
+            {effectiveCr && (
               <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
-                CR {linkedTemplate.cr}
+                CR {effectiveCr}
               </span>
             )}
             {(statblock?.size || statblock?.category) && (
@@ -194,9 +214,18 @@ export const CombatantStatblockPanel: React.FC<StatblockPanelProps> = ({
           </div>
 
           <h3 className="text-base font-bold text-white font-rpg truncate flex items-center gap-1.5">
-            <BookOpen className="w-4 h-4 text-amber-400 shrink-0" />
+            {isPlayer ? (
+              <User className="w-4 h-4 text-blue-400 shrink-0" />
+            ) : (
+              <BookOpen className="w-4 h-4 text-amber-400 shrink-0" />
+            )}
             <span className="truncate">{combatant.name}</span>
           </h3>
+          {linkedPartyMember?.playerName && (
+            <div className="text-[11px] text-slate-400 truncate">
+              Игрок: <span className="text-slate-200 font-medium">{linkedPartyMember.playerName}</span>
+            </div>
+          )}
           {linkedTemplate?.englishName && (
             <div className="text-[11px] text-slate-400 italic truncate">
               {linkedTemplate.englishName}
@@ -322,17 +351,27 @@ export const CombatantStatblockPanel: React.FC<StatblockPanelProps> = ({
           </button>
         </div>
 
-        {/* Speed & Quick Action Buttons */}
-        {(statblock?.speed || onAddCondition) && (
+        {/* Speed, Passive Perception & Quick Action Buttons */}
+        {(statblock?.speed || linkedPartyMember?.passivePerception !== undefined || onAddCondition) && (
           <div className="flex items-center justify-between gap-2 flex-wrap px-2.5 py-2 rounded-xl bg-slate-950/50 border border-slate-800/80">
-            {statblock?.speed ? (
-              <div className="flex items-center gap-1.5 text-emerald-300 font-medium">
-                <Footprints className="w-3.5 h-3.5 shrink-0" />
-                <span>{statblock.speed}</span>
-              </div>
-            ) : (
-              <span />
-            )}
+            <div className="flex items-center gap-3 flex-wrap">
+              {statblock?.speed && (
+                <div className="flex items-center gap-1.5 text-emerald-300 font-medium">
+                  <Footprints className="w-3.5 h-3.5 shrink-0" />
+                  <span>{statblock.speed}</span>
+                </div>
+              )}
+              {linkedPartyMember?.passivePerception !== undefined &&
+                String(linkedPartyMember.passivePerception).trim() !== '' && (
+                  <div className="flex items-center gap-1.5 text-emerald-300 font-medium">
+                    <Eye className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      Пассив. восприятие:{' '}
+                      <strong className="text-white">{linkedPartyMember.passivePerception}</strong>
+                    </span>
+                  </div>
+                )}
+            </div>
             {onAddCondition && (
               <button
                 type="button"
@@ -342,6 +381,41 @@ export const CombatantStatblockPanel: React.FC<StatblockPanelProps> = ({
                 <Sparkles className="w-3 h-3" /> + Статус
               </button>
             )}
+          </div>
+        )}
+
+        {/* Player Dossier / DM Notes */}
+        {isPlayer && primaryPlayerNotes && (
+          <div className="p-3 rounded-xl bg-blue-950/25 border border-blue-800/40 space-y-1.5 leading-relaxed">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-blue-300 flex items-center gap-1.5">
+              <FileText className="w-3.5 h-3.5" />
+              Информация о персонаже
+            </div>
+            <div className="text-slate-200 whitespace-pre-line">
+              <RollableText
+                text={primaryPlayerNotes}
+                abilityName="Способность героя"
+                onRollDice={performDiceRoll}
+                onRollAttack={performD20Roll}
+              />
+            </div>
+          </div>
+        )}
+
+        {isPlayer && hasDistinctCombatNotes && (
+          <div className="p-2.5 rounded-xl bg-amber-950/20 border border-amber-800/35 space-y-1 leading-relaxed">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+              <FileText className="w-3.5 h-3.5" />
+              Заметки в бою
+            </div>
+            <div className="text-slate-300 whitespace-pre-line">
+              <RollableText
+                text={combatNotes}
+                abilityName="Заметка"
+                onRollDice={performDiceRoll}
+                onRollAttack={performD20Roll}
+              />
+            </div>
           </div>
         )}
 
@@ -564,9 +638,12 @@ export const CombatantStatblockPanel: React.FC<StatblockPanelProps> = ({
             ))}
           </div>
         ) : (
-          !isLoadingStatblock && (
+          !isLoadingStatblock &&
+          !hasPlayerInfo && (
             <div className="p-4 rounded-xl border border-dashed border-slate-800 text-center text-slate-500">
-              Для этого участника пока нет описанных действий или способностей. Их можно добавить через редактирование (карандаш).
+              {isPlayer
+                ? 'Для этого персонажа пока нет заметок мастера. Их можно заполнить в разделе «Партия» или через редактирование (карандаш).'
+                : 'Для этого участника пока нет описанных действий или способностей. Их можно добавить через редактирование (карандаш).'}
             </div>
           )
         )}

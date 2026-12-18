@@ -4,7 +4,7 @@ import { getMaxExistingCombatantNumber } from '../../utils/combatUtils';
 import { rollInitiativeForSystem } from '../../utils/dice';
 import { useDialogAccessibility } from '../../utils/useDialogAccessibility';
 import { NumericInput } from '../common/NumericInput';
-import { X, UserPlus, Plus, Zap } from 'lucide-react';
+import { X, UserPlus, Plus, Zap, Link2 } from 'lucide-react';
 
 interface Props {
   isOpen: boolean;
@@ -13,7 +13,11 @@ interface Props {
   party?: PartyMember[];
   existingCombatants?: Combatant[];
   diceSystem: DiceSystem;
-  onAddCombatants: (combatants: Combatant[]) => void;
+  initialAttachToCombatantId?: string | null;
+  onAddCombatants: (
+    combatants: Combatant[],
+    options?: { attachToCombatantId?: string }
+  ) => void;
 }
 
 export const AddCombatantModal: React.FC<Props> = ({
@@ -23,6 +27,7 @@ export const AddCombatantModal: React.FC<Props> = ({
   party = [],
   existingCombatants = [],
   diceSystem,
+  initialAttachToCombatantId = null,
   onAddCombatants,
 }) => {
   const [mode, setMode] = useState<'template' | 'party' | 'custom'>('template');
@@ -62,16 +67,18 @@ export const AddCombatantModal: React.FC<Props> = ({
   const [customInitMod, setCustomInitMod] = useState<number>(0);
   const [customNotes, setCustomNotes] = useState('');
 
-  // Initiative roll mode
+  // Initiative roll mode & grouping
   const [initMode, setInitMode] = useState<'auto' | 'manual'>('auto');
   const [manualInitVal, setManualInitVal] = useState<number>(10);
+  const [attachToCombatantId, setAttachToCombatantId] = useState<string>('');
+  const [groupCreatedTogether, setGroupCreatedTogether] = useState<boolean>(false);
 
   // Reset transient form fields whenever the modal opens.
   useEffect(() => {
     if (!isOpen) return;
     setCount(1);
     setCustomName('');
-    setCustomType('enemy');
+    setCustomType(initialAttachToCombatantId ? 'ally' : 'enemy');
     setCustomHp(15);
     setCustomAc('13');
     setCustomInitMod(0);
@@ -79,17 +86,30 @@ export const AddCombatantModal: React.FC<Props> = ({
     setManualInitVal(10);
     setFormError('');
     setInitMode(diceSystem === 'manual' ? 'manual' : 'auto');
-  }, [isOpen, diceSystem]);
+    setAttachToCombatantId(initialAttachToCombatantId || '');
+    setGroupCreatedTogether(false);
+    if (initialAttachToCombatantId) {
+      setMode(templates.length > 0 ? 'template' : 'custom');
+    }
+  }, [isOpen, diceSystem, initialAttachToCombatantId, templates.length]);
 
   const dialogRef = useDialogAccessibility(isOpen, onClose);
 
   if (!isOpen) return null;
+
+  const attachTarget = attachToCombatantId
+    ? existingCombatants.find((c) => c.id === attachToCombatantId) ?? null
+    : null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
     const newCombatants: Combatant[] = [];
     const effectiveInitMode = diceSystem === 'manual' ? 'manual' : initMode;
+    const shouldLinkBatch = !attachTarget && count > 1 && groupCreatedTogether;
+    const batchGroupId = shouldLinkBatch
+      ? `grp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      : undefined;
 
     if (mode === 'template') {
       const targetId = selectedTemplateId || (templates.length > 0 ? templates[0].id : '');
@@ -97,18 +117,26 @@ export const AddCombatantModal: React.FC<Props> = ({
       if (!tpl) return;
 
       const maxExisting = getMaxExistingCombatantNumber(existingCombatants, tpl.name);
+      const sharedBatchInit = shouldLinkBatch
+        ? effectiveInitMode === 'manual'
+          ? manualInitVal
+          : rollInitiativeForSystem(diceSystem, tpl.initiativeModifier).total
+        : undefined;
       for (let i = 1; i <= count; i++) {
         const num = maxExisting + i;
         const name = maxExisting > 0 || count > 1 ? `${tpl.name} ${num}` : tpl.name;
-        const initVal =
-          effectiveInitMode === 'manual'
-            ? manualInitVal
-            : rollInitiativeForSystem(diceSystem, tpl.initiativeModifier).total;
+        const initVal = attachTarget
+          ? attachTarget.initiative
+          : sharedBatchInit !== undefined
+          ? sharedBatchInit
+          : effectiveInitMode === 'manual'
+          ? manualInitVal
+          : rollInitiativeForSystem(diceSystem, tpl.initiativeModifier).total;
 
         newCombatants.push({
           id: `combatant-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${i}`,
           name,
-          type: tpl.type,
+          type: attachTarget?.type === 'player' ? 'ally' : tpl.type,
           initiative: initVal,
           initiativeModifier: tpl.initiativeModifier,
           hp: {
@@ -122,11 +150,13 @@ export const AddCombatantModal: React.FC<Props> = ({
           actionsAndAttacks: tpl.actionsAndAttacks,
           statblock: tpl.statblock,
           catalogId: tpl.catalogId,
+          cr: tpl.cr,
           sourceUrl: tpl.sourceUrl,
           notesVisibleByDefault: Boolean(tpl.notesVisibleByDefault),
           isDefeated: false,
           isDelayed: false,
           templateId: tpl.id,
+          initiativeGroupId: batchGroupId,
         });
       }
     } else if (mode === 'party') {
@@ -135,13 +165,21 @@ export const AddCombatantModal: React.FC<Props> = ({
       if (!hero) return;
 
       const maxExisting = getMaxExistingCombatantNumber(existingCombatants, hero.name);
+      const sharedBatchInit = shouldLinkBatch
+        ? effectiveInitMode === 'manual'
+          ? manualInitVal
+          : rollInitiativeForSystem(diceSystem, hero.initiativeModifier).total
+        : undefined;
       for (let i = 1; i <= count; i++) {
         const num = maxExisting + i;
         const name = maxExisting > 0 || count > 1 ? `${hero.name} ${num}` : hero.name;
-        const initVal =
-          effectiveInitMode === 'manual'
-            ? manualInitVal
-            : rollInitiativeForSystem(diceSystem, hero.initiativeModifier).total;
+        const initVal = attachTarget
+          ? attachTarget.initiative
+          : sharedBatchInit !== undefined
+          ? sharedBatchInit
+          : effectiveInitMode === 'manual'
+          ? manualInitVal
+          : rollInitiativeForSystem(diceSystem, hero.initiativeModifier).total;
 
         newCombatants.push({
           id: `hero-${hero.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${i}`,
@@ -160,6 +198,7 @@ export const AddCombatantModal: React.FC<Props> = ({
           isDefeated: hero.currentHp <= 0,
           isDelayed: false,
           sourcePartyMemberId: hero.id,
+          initiativeGroupId: batchGroupId,
         });
       }
     } else {
@@ -170,14 +209,22 @@ export const AddCombatantModal: React.FC<Props> = ({
       }
 
       const maxExisting = getMaxExistingCombatantNumber(existingCombatants, trimmedCustomName);
+      const sharedBatchInit = shouldLinkBatch
+        ? effectiveInitMode === 'manual'
+          ? manualInitVal
+          : rollInitiativeForSystem(diceSystem, customInitMod).total
+        : undefined;
       for (let i = 1; i <= count; i++) {
         const num = maxExisting + i;
         const name =
           maxExisting > 0 || count > 1 ? `${trimmedCustomName} ${num}` : trimmedCustomName;
-        const initVal =
-          effectiveInitMode === 'manual'
-            ? manualInitVal
-            : rollInitiativeForSystem(diceSystem, customInitMod).total;
+        const initVal = attachTarget
+          ? attachTarget.initiative
+          : sharedBatchInit !== undefined
+          ? sharedBatchInit
+          : effectiveInitMode === 'manual'
+          ? manualInitVal
+          : rollInitiativeForSystem(diceSystem, customInitMod).total;
 
         newCombatants.push({
           id: `combatant-${Date.now()}-${Math.random().toString(36).slice(2, 6)}-${i}`,
@@ -195,11 +242,15 @@ export const AddCombatantModal: React.FC<Props> = ({
           notes: customNotes.trim(),
           isDefeated: false,
           isDelayed: false,
+          initiativeGroupId: batchGroupId,
         });
       }
     }
 
-    onAddCombatants(newCombatants);
+    onAddCombatants(
+      newCombatants,
+      attachTarget ? { attachToCombatantId: attachTarget.id } : undefined
+    );
     onClose();
   };
 
@@ -431,7 +482,43 @@ export const AddCombatantModal: React.FC<Props> = ({
             </div>
           </div>
 
+          {/* Initiative Group / Summon Link */}
+          {existingCombatants.length > 0 && mode !== 'party' && (
+            <div className="p-3 bg-slate-950/60 rounded-xl border border-slate-800 space-y-1.5">
+              <label
+                htmlFor="attach-initiative-group"
+                className="text-xs font-semibold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5"
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                Группа инициативы / призыв
+              </label>
+              <select
+                id="attach-initiative-group"
+                value={attachToCombatantId}
+                onChange={(e) => setAttachToCombatantId(e.target.value)}
+                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-500"
+              >
+                <option value="">Без привязки (отдельная инициатива)</option>
+                {existingCombatants.map((existing) => (
+                  <option key={existing.id} value={existing.id}>
+                    {existing.type === 'player'
+                      ? `После героя: ${existing.name} (иниц. ${existing.initiative})`
+                      : `В группу с: ${existing.name} (иниц. ${existing.initiative})`}
+                  </option>
+                ))}
+              </select>
+              {attachTarget && (
+                <p className="text-[11px] text-cyan-300/90">
+                  {attachTarget.type === 'player'
+                    ? `Ходит в инициативу героя (${attachTarget.initiative}) сразу после него.`
+                    : `Войдёт в общую группу с «${attachTarget.name}» (иниц. ${attachTarget.initiative}).`}
+                </p>
+              )}
+            </div>
+          )}
+
           {/* Initiative Selection */}
+          {!attachTarget && (
           <div className="p-3 bg-slate-950/60 rounded-xl border border-slate-800 space-y-2.5">
             <div className="flex flex-col min-[360px]:flex-row min-[360px]:items-center min-[360px]:justify-between gap-2">
               <label className="text-xs font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
@@ -485,7 +572,20 @@ export const AddCombatantModal: React.FC<Props> = ({
                 />
               </div>
             )}
+
+            {count > 1 && (
+              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer pt-1 border-t border-slate-800/80">
+                <input
+                  type="checkbox"
+                  checked={groupCreatedTogether}
+                  onChange={(e) => setGroupCreatedTogether(e.target.checked)}
+                  className="accent-cyan-400 rounded"
+                />
+                <span>Объединить всех ({count}) в одну группу инициативы</span>
+              </label>
+            )}
           </div>
+          )}
 
           {/* Submit */}
           <div className="pt-2 flex items-center justify-end gap-3 border-t border-slate-800">

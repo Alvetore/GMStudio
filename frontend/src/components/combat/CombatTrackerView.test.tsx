@@ -56,7 +56,7 @@ const hero: PartyMember = {
 };
 
 describe('combat game mode', () => {
-  it('commits typing and re-sorting initiative as one undoable change', async () => {
+  it('commits typing initiative as one undoable change without auto-sorting', async () => {
     const user = userEvent.setup();
     const onUpdate = renderTracker(state({combatants: [
       combatant({id: 'a', name: 'Огр', initiative: 14}),
@@ -68,7 +68,7 @@ describe('combat game mode', () => {
     expect(onUpdate).not.toHaveBeenCalled();
     await user.keyboard('{Enter}');
     expect(onUpdate).toHaveBeenCalledTimes(1);
-    expect(onUpdate.mock.calls[0][0].combatants[0]).toMatchObject({name: 'Эльф', initiative: 21});
+    expect(onUpdate.mock.calls[0][0].combatants[1]).toMatchObject({name: 'Эльф', initiative: 21});
   });
 
   it('previews per-target saves, protects the dialog and applies a single update', async () => {
@@ -441,5 +441,128 @@ describe('CombatTrackerView turn handling', () => {
 
     expect(onUpdate).toHaveBeenLastCalledWith(null);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('shows party dossier info (playerName, passive perception, notes with rolls) for player characters in combat', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    const partyHero: PartyMember = {
+      id: 'hero-elias',
+      name: 'Элиас Ночной Ветер',
+      playerName: 'Дмитрий',
+      maxHp: 21,
+      currentHp: 21,
+      armorClass: 15,
+      initiativeModifier: 4,
+      passivePerception: 16,
+      notes: 'Плут / Эльф. Скрытая атака (+2d6), Хитрое действие.',
+      color: '#10b981',
+    };
+    const heroCombatant = combatant({
+      id: 'comb-hero',
+      name: partyHero.name,
+      type: 'player',
+      initiative: 18,
+      initiativeModifier: 4,
+      notes: partyHero.notes || '',
+      sourcePartyMemberId: partyHero.id,
+    });
+    const onUpdate = renderTracker(
+      state({ isActive: true, currentTurnIndex: 0, combatants: [heroCombatant] }),
+      [partyHero]
+    );
+
+    // Passive perception chip is visible on the player's combat card
+    expect(screen.getByText(/ПП 16/)).toBeInTheDocument();
+
+    // Opening player card modal shows party info and clickable dice formula
+    await user.click(screen.getByTitle('Открыть карточку героя'));
+    const dialog = screen.getByRole('dialog', { name: `Статблок: ${partyHero.name}` });
+    expect(within(dialog).getByText('Дмитрий')).toBeInTheDocument();
+    expect(within(dialog).getByText('16')).toBeInTheDocument();
+    expect(within(dialog).getByText(/Плут \/ Эльф/)).toBeInTheDocument();
+
+    await user.click(within(dialog).getByTitle('Бросить 2d6'));
+    const updatedState = onUpdate.mock.calls[0][0] as ActiveCombatState;
+    expect(updatedState.log[0].type).toBe('roll');
+    expect(updatedState.log[0].message).toContain('Элиас Ночной Ветер');
+  });
+
+  it('keeps row position when editing initiative manually until clicking Сортировать', async () => {
+    const user = userEvent.setup();
+    const heroRow = combatant({ id: 'hero', name: 'Герой', type: 'player', initiative: 10 });
+    const ogreRow = combatant({ id: 'ogre', name: 'Огр', type: 'enemy', initiative: 8 });
+    const onUpdate = renderTracker(
+      state({ isActive: false, combatants: [heroRow, ogreRow] })
+    );
+
+    const ogreInput = screen.getByLabelText('Инициатива Огр');
+    await user.clear(ogreInput);
+    await user.type(ogreInput, '22');
+    await user.tab(); // blur should NOT auto-sort
+
+    const lastBeforeSort = onUpdate.mock.calls[onUpdate.mock.calls.length - 1][0] as ActiveCombatState;
+    expect(lastBeforeSort.combatants.map((c) => c.id)).toEqual(['hero', 'ogre']);
+    expect(lastBeforeSort.combatants[1].initiative).toBe(22);
+
+    // Explicit "Сортировать" button sorts the list
+    onUpdate.mockClear();
+    const { unmount } = render(
+      <CombatTrackerView
+        combatState={lastBeforeSort}
+        onUpdateCombatState={onUpdate}
+        party={[]}
+        templates={[]}
+        encounters={[]}
+      />
+    );
+    const sortButtons = screen.getAllByRole('button', { name: /Сортировать/ });
+    await user.click(sortButtons[sortButtons.length - 1]);
+    unmount();
+
+    const sortedState = onUpdate.mock.calls[0][0] as ActiveCombatState;
+    expect(sortedState.combatants.map((c) => c.id)).toEqual(['ogre', 'hero']);
+  });
+
+  it('allows grouping monsters and attaching a summon to a player via UI', async () => {
+    const user = userEvent.setup();
+    const playerRow = combatant({ id: 'p1', name: 'Мира', type: 'player', initiative: 17 });
+    const gob1 = combatant({ id: 'g1', name: 'Гоблин 1', type: 'enemy', initiative: 12 });
+    const gob2 = combatant({ id: 'g2', name: 'Гоблин 2', type: 'enemy', initiative: 7 });
+
+    const onUpdate = renderTracker(
+      state({ isActive: false, combatants: [playerRow, gob1, gob2] })
+    );
+
+    // Group identical monsters via the group modal
+    await user.click(screen.getByLabelText('Группа инициативы: Гоблин 1'));
+    const groupDialog = screen.getByRole('dialog', { name: 'Группа инициативы: Гоблин 1' });
+    await user.click(within(groupDialog).getByRole('button', { name: /Объединить всех «Гоблин»/ }));
+
+    const groupedState = onUpdate.mock.calls[0][0] as ActiveCombatState;
+    expect(groupedState.combatants[1].initiativeGroupId).toBeTruthy();
+    expect(groupedState.combatants[1].initiativeGroupId).toBe(
+      groupedState.combatants[2].initiativeGroupId
+    );
+    expect(groupedState.combatants[2].initiative).toBe(12);
+
+    // Add a summon directly to the player's initiative
+    onUpdate.mockClear();
+    await user.click(screen.getByLabelText('Призыв для Мира'));
+    const addDialog = screen.getByRole('dialog', { name: 'Добавить участника в бой' });
+    await user.type(within(addDialog).getByPlaceholderText(/Призванный волк/i), 'Духовное оружие');
+    await user.click(within(addDialog).getByRole('button', { name: /Добавить в бой/ }));
+
+    const summonedState = onUpdate.mock.calls[0][0] as ActiveCombatState;
+    expect(summonedState.combatants.map((c) => c.name)).toEqual([
+      'Мира',
+      'Духовное оружие',
+      'Гоблин 1',
+      'Гоблин 2',
+    ]);
+    expect(summonedState.combatants[1].initiative).toBe(17);
+    expect(summonedState.combatants[0].initiativeGroupId).toBe(
+      summonedState.combatants[1].initiativeGroupId
+    );
   });
 });

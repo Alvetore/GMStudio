@@ -11,10 +11,18 @@ import {
 } from '../../types/combat';
 import { rollInitiativeForSystem } from '../../utils/dice';
 import {
+  attachNewCombatantsToGroup,
   createCombatantsFromEncounter,
-  sortCombatantsPreservingTurn,
+  disbandInitiativeGroup,
   findNextTurn,
+  getCombatantCr,
   isCombatantEligibleForTurn,
+  isCombatantsSortedByInitiative,
+  mergeCombatantsIntoGroup,
+  removeCombatantFromGroup,
+  setCombatantInitiative,
+  sortCombatantsForPreparation,
+  sortCombatantsPreservingTurn,
 } from '../../utils/combatUtils';
 import { getCreatureTypeMeta } from '../../utils/creatureType';
 import {
@@ -38,6 +46,7 @@ import { AddCombatantModal } from './AddCombatantModal';
 import { PartySelectionModal } from './PartySelectionModal';
 import { EditCombatantModal } from './EditCombatantModal';
 import { QuickLoadEncounterModal } from './QuickLoadEncounterModal';
+import { InitiativeGroupModal } from './InitiativeGroupModal';
 import {
   Play,
   RotateCcw,
@@ -62,6 +71,8 @@ import {
   ArrowUpDown,
   Swords,
   BookOpen,
+  Link2,
+  Sparkles,
 } from 'lucide-react';
 
 interface Props {
@@ -113,6 +124,8 @@ export const CombatTrackerView: React.FC<Props> = ({
   const [hpModalCombatant, setHpModalCombatant] = useCombatantTarget(combatants);
   const [conditionModalCombatant, setConditionModalCombatant] = useCombatantTarget(combatants);
   const [isAddCombatantOpen, setIsAddCombatantOpen] = useState(false);
+  const [summonTargetCombatantId, setSummonTargetCombatantId] = useState<string | null>(null);
+  const [groupModalCombatant, setGroupModalCombatant] = useCombatantTarget(combatants);
   const [isLoadEncounterOpen, setIsLoadEncounterOpen] = useState(false);
   const [isPartyModalOpen, setIsPartyModalOpen] = useState(false);
   const [editingCombatant, setEditingCombatant] = useCombatantTarget(combatants);
@@ -140,6 +153,7 @@ export const CombatTrackerView: React.FC<Props> = ({
     hpModalCombatant ||
       conditionModalCombatant ||
       isAddCombatantOpen ||
+      groupModalCombatant ||
       isLoadEncounterOpen ||
       isPartyModalOpen ||
       editingCombatant ||
@@ -231,11 +245,17 @@ export const CombatTrackerView: React.FC<Props> = ({
       });
     });
 
-    const { sortedCombatants, nextTurnIndex } = sortCombatantsPreservingTurn(
-      [...state.combatants, ...newCombatants],
-      state.currentTurnIndex,
-      state.isActive
-    );
+    const combinedCombatants = [...state.combatants, ...newCombatants];
+    const { sortedCombatants, nextTurnIndex } = state.isActive
+      ? sortCombatantsPreservingTurn(
+          combinedCombatants,
+          state.currentTurnIndex,
+          state.isActive
+        )
+      : {
+          sortedCombatants: sortCombatantsForPreparation(combinedCombatants, templates),
+          nextTurnIndex: 0,
+        };
 
     const heroNames = membersToAdd.map((m) => m.name).join(', ');
     const newLog = [
@@ -271,11 +291,17 @@ export const CombatTrackerView: React.FC<Props> = ({
       'enc-comb'
     );
 
-    const { sortedCombatants, nextTurnIndex } = sortCombatantsPreservingTurn(
-      [...state.combatants, ...newCombatants],
-      state.currentTurnIndex,
-      state.isActive
-    );
+    const combinedCombatants = [...state.combatants, ...newCombatants];
+    const { sortedCombatants, nextTurnIndex } = state.isActive
+      ? sortCombatantsPreservingTurn(
+          combinedCombatants,
+          state.currentTurnIndex,
+          state.isActive
+        )
+      : {
+          sortedCombatants: sortCombatantsForPreparation(combinedCombatants, templates),
+          nextTurnIndex: 0,
+        };
 
     const newLog = [
       {
@@ -299,48 +325,66 @@ export const CombatTrackerView: React.FC<Props> = ({
     setIsLoadEncounterOpen(false);
   };
 
-  // Roll initiative for all NPCs
+  // Roll initiative for all NPCs (respecting groups; skips groups led by a player)
   const handleRollInitiativeNpc = () => {
     if (!combatState || combatState.diceSystem === 'manual') return;
-    const updated = combatState.combatants.map((c) => {
-      if (c.type !== 'player') {
-        const { total } = rollInitiativeForSystem(combatState.diceSystem, c.initiativeModifier);
-        return { ...c, initiative: total };
-      }
-      return c;
-    });
-
-    const { sortedCombatants, nextTurnIndex } = sortCombatantsPreservingTurn(
-      updated,
-      combatState.currentTurnIndex,
-      combatState.isActive
+    const playerGroupIds = new Set(
+      combatState.combatants
+        .filter((c) => c.type === 'player' && c.initiativeGroupId)
+        .map((c) => c.initiativeGroupId as string)
     );
+    const rolledByGroup = new Map<string, number>();
 
-    onUpdateCombatState({
-      ...combatState,
-      combatants: sortedCombatants,
-      currentTurnIndex: nextTurnIndex,
-    });
-  };
-
-  // Roll initiative for ALL combatants
-  const handleRollInitiativeAll = () => {
-    if (!combatState || combatState.diceSystem === 'manual') return;
     const updated = combatState.combatants.map((c) => {
+      if (c.type === 'player') return c;
+      if (c.initiativeGroupId && playerGroupIds.has(c.initiativeGroupId)) {
+        return c;
+      }
+      if (c.initiativeGroupId) {
+        if (!rolledByGroup.has(c.initiativeGroupId)) {
+          const { total } = rollInitiativeForSystem(combatState.diceSystem, c.initiativeModifier);
+          rolledByGroup.set(c.initiativeGroupId, total);
+        }
+        return { ...c, initiative: rolledByGroup.get(c.initiativeGroupId)! };
+      }
       const { total } = rollInitiativeForSystem(combatState.diceSystem, c.initiativeModifier);
       return { ...c, initiative: total };
     });
 
-    const { sortedCombatants, nextTurnIndex } = sortCombatantsPreservingTurn(
-      updated,
-      combatState.currentTurnIndex,
-      combatState.isActive
-    );
+    onUpdateCombatState({
+      ...combatState,
+      combatants: updated,
+    });
+  };
+
+  // Roll initiative for ALL combatants (each group shares one roll)
+  const handleRollInitiativeAll = () => {
+    if (!combatState || combatState.diceSystem === 'manual') return;
+    const rolledByGroup = new Map<string, number>();
+
+    const updated = combatState.combatants.map((c) => {
+      if (c.initiativeGroupId) {
+        if (!rolledByGroup.has(c.initiativeGroupId)) {
+          const groupMembers = combatState.combatants.filter(
+            (member) => member.initiativeGroupId === c.initiativeGroupId
+          );
+          const lead =
+            groupMembers.find((member) => member.type === 'player') ?? groupMembers[0] ?? c;
+          const { total } = rollInitiativeForSystem(
+            combatState.diceSystem,
+            lead.initiativeModifier
+          );
+          rolledByGroup.set(c.initiativeGroupId, total);
+        }
+        return { ...c, initiative: rolledByGroup.get(c.initiativeGroupId)! };
+      }
+      const { total } = rollInitiativeForSystem(combatState.diceSystem, c.initiativeModifier);
+      return { ...c, initiative: total };
+    });
 
     onUpdateCombatState({
       ...combatState,
-      combatants: sortedCombatants,
-      currentTurnIndex: nextTurnIndex,
+      combatants: updated,
     });
   };
 
@@ -385,13 +429,10 @@ export const CombatTrackerView: React.FC<Props> = ({
   const handleSaveCombatantEdit = (id: string, updates: Partial<Combatant>) => {
     if (!combatState) return;
     const oldC = combatState.combatants.find((c) => c.id === id);
-    const updated = combatState.combatants.map((c) => (c.id === id ? { ...c, ...updates } : c));
-
-    const { sortedCombatants, nextTurnIndex } = sortCombatantsPreservingTurn(
-      updated,
-      combatState.currentTurnIndex,
-      combatState.isActive
-    );
+    let updated = combatState.combatants.map((c) => (c.id === id ? { ...c, ...updates } : c));
+    if (updates.initiative !== undefined) {
+      updated = setCombatantInitiative(updated, id, updates.initiative);
+    }
 
     const logEntries = [...combatState.log];
     if (oldC && updates.initiative !== undefined && oldC.initiative !== updates.initiative) {
@@ -399,15 +440,14 @@ export const CombatTrackerView: React.FC<Props> = ({
         id: makeLogId('init'),
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         round: combatState.round,
-        message: `Инициатива "${updates.name || oldC.name}" изменена: ${oldC.initiative} ➔ ${updates.initiative}. Порядок пересортирован.`,
+        message: `Инициатива "${updates.name || oldC.name}"${oldC.initiativeGroupId ? ' (группа)' : ''} изменена: ${oldC.initiative} ➔ ${updates.initiative}`,
         type: 'system',
       });
     }
 
     onUpdateCombatState({
       ...combatState,
-      combatants: sortedCombatants,
-      currentTurnIndex: nextTurnIndex,
+      combatants: updated,
       log: logEntries,
     });
     setNotesToggleOverrides((previous) => {
@@ -447,19 +487,24 @@ export const CombatTrackerView: React.FC<Props> = ({
       setConditionModalCombatant(null);
       setEditingCombatant(null);
       setModalStatblockCombatant(null);
+      setGroupModalCombatant(null);
+      setSummonTargetCombatantId(null);
       onUpdateCombatState(null);
     }
   };
 
-  // Update specific combatant
+  // Update specific combatant (syncs group initiative without auto-sorting)
   const handleUpdateCombatant = (
     id: string,
     updates: Partial<Combatant>,
     autoSort: boolean = false
   ) => {
     if (!combatState) return;
-    const updated = combatState.combatants.map((c) => (c.id === id ? { ...c, ...updates } : c));
-    if (autoSort || ('initiative' in updates && combatState.isActive)) {
+    let updated = combatState.combatants.map((c) => (c.id === id ? { ...c, ...updates } : c));
+    if (updates.initiative !== undefined) {
+      updated = setCombatantInitiative(updated, id, updates.initiative);
+    }
+    if (autoSort) {
       const { sortedCombatants, nextTurnIndex } = sortCombatantsPreservingTurn(
         updated,
         combatState.currentTurnIndex,
@@ -473,6 +518,62 @@ export const CombatTrackerView: React.FC<Props> = ({
     } else {
       onUpdateCombatState({ ...combatState, combatants: updated });
     }
+  };
+
+  // Initiative group management
+  const handleMergeIntoGroup = (anchorId: string, memberIds: string[]) => {
+    if (!combatState) return;
+    const { combatants: nextCombatants, nextTurnIndex } = mergeCombatantsIntoGroup(
+      combatState.combatants,
+      anchorId,
+      memberIds,
+      combatState.currentTurnIndex,
+      combatState.isActive
+    );
+    const anchor = combatState.combatants.find((c) => c.id === anchorId);
+    onUpdateCombatState({
+      ...combatState,
+      combatants: nextCombatants,
+      currentTurnIndex: nextTurnIndex,
+      log: [
+        {
+          id: makeLogId('group'),
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          round: combatState.round,
+          message: `Объединена группа инициативы (${anchor?.name || 'участники'})`,
+          type: 'system',
+        },
+        ...combatState.log,
+      ],
+    });
+  };
+
+  const handleRemoveFromGroup = (combatantId: string) => {
+    if (!combatState) return;
+    onUpdateCombatState({
+      ...combatState,
+      combatants: removeCombatantFromGroup(combatState.combatants, combatantId),
+    });
+  };
+
+  const handleDisbandGroup = (groupId: string) => {
+    if (!combatState) return;
+    onUpdateCombatState({
+      ...combatState,
+      combatants: disbandInitiativeGroup(combatState.combatants, groupId),
+    });
+  };
+
+  const handleMoveGroupMemberById = (combatantId: string, direction: 'up' | 'down') => {
+    if (!combatState) return;
+    const idx = combatState.combatants.findIndex((c) => c.id === combatantId);
+    if (idx === -1) return;
+    onUpdateCombatState(applyMoveOrder(combatState, idx, direction));
+  };
+
+  const handleOpenSummonForCombatant = (target: Combatant) => {
+    setSummonTargetCombatantId(target.id);
+    setIsAddCombatantOpen(true);
   };
 
   // Remove combatant
@@ -625,6 +726,38 @@ export const CombatTrackerView: React.FC<Props> = ({
     });
   };
 
+  const partyById = new Map(party.map((member) => [member.id, member]));
+  const isOrderUnsorted =
+    combatants.length > 1 && !isCombatantsSortedByInitiative(combatants);
+
+  // Build visual metadata for initiative groups
+  const GROUP_COLORS = ['#06b6d4', '#8b5cf6', '#10b981', '#f59e0b', '#ec4899', '#3b82f6'];
+  const groupMetaById = new Map<
+    string,
+    { color: string; label: string; count: number; isLocked: boolean; hasPlayer: boolean }
+  >();
+  let monsterGroupCounter = 0;
+  for (const item of combatants) {
+    const gid = item.initiativeGroupId;
+    if (!gid || groupMetaById.has(gid)) continue;
+    const members = combatants.filter((m) => m.initiativeGroupId === gid);
+    if (members.length < 2) continue;
+    const leadPlayer = members.find((m) => m.type === 'player');
+    const leadPartyMember = leadPlayer?.sourcePartyMemberId
+      ? partyById.get(leadPlayer.sourcePartyMemberId)
+      : undefined;
+    const color =
+      leadPartyMember?.color || GROUP_COLORS[monsterGroupCounter % GROUP_COLORS.length];
+    if (!leadPlayer) monsterGroupCounter += 1;
+    groupMetaById.set(gid, {
+      color,
+      label: leadPlayer ? `Группа: ${leadPlayer.name}` : `Группа ${monsterGroupCounter}`,
+      count: members.length,
+      isLocked: members.some((m) => m.groupOrderLocked),
+      hasPlayer: Boolean(leadPlayer),
+    });
+  }
+
   const hasEligibleCombatant = combatants.some(isCombatantEligibleForTurn);
   const currentActive =
     combatState && combatState.isActive && combatants.length > 0
@@ -648,18 +781,31 @@ export const CombatTrackerView: React.FC<Props> = ({
   const inspectedTemplate = inspectedCombatant?.templateId
     ? templates.find((template) => template.id === inspectedCombatant.templateId)
     : undefined;
+  const inspectedPartyMember = inspectedCombatant?.sourcePartyMemberId
+    ? partyById.get(inspectedCombatant.sourcePartyMemberId)
+    : undefined;
   const hasRichStatblockForInspected = Boolean(
     inspectedCombatant &&
       (inspectedCombatant.statblock ||
         inspectedTemplate?.statblock ||
         inspectedCombatant.catalogId ||
-        (inspectedCombatant.sourceUrl && /\/bestiary\/[^/]+/i.test(inspectedCombatant.sourceUrl)))
+        (inspectedCombatant.sourceUrl && /\/bestiary\/[^/]+/i.test(inspectedCombatant.sourceUrl)) ||
+        ((inspectedCombatant.type === 'player' || Boolean(inspectedPartyMember)) &&
+          Boolean(
+            inspectedPartyMember?.playerName ||
+              inspectedPartyMember?.passivePerception !== undefined ||
+              inspectedPartyMember?.notes ||
+              inspectedCombatant.notes
+          )))
   );
   const showDesktopInspector = Boolean(
     combatState?.isActive && inspectedCombatant && (panelPreference ?? hasRichStatblockForInspected)
   );
   const modalStatblockTemplate = modalStatblockCombatant?.templateId
     ? templates.find((template) => template.id === modalStatblockCombatant.templateId)
+    : undefined;
+  const modalStatblockPartyMember = modalStatblockCombatant?.sourcePartyMemberId
+    ? partyById.get(modalStatblockCombatant.sourcePartyMemberId)
     : undefined;
 
   const openCombatantStatblock = (target: Combatant) => {
@@ -676,10 +822,11 @@ export const CombatTrackerView: React.FC<Props> = ({
   };
 
   const inspector = showDesktopInspector && inspectedCombatant && (
-    <aside className={gameMode ? 'hidden lg:block min-w-0 max-h-[100dvh] overflow-y-auto' : 'hidden lg:block lg:sticky lg:top-28 min-w-0'}>
+    <aside className={gameMode ? 'hidden lg:block min-w-0 max-h-[100dvh] overflow-y-auto' : 'hidden lg:block lg:sticky lg:top-28 self-start min-w-0'}>
       <CombatantStatblockPanel
         combatant={inspectedCombatant}
         linkedTemplate={inspectedTemplate}
+        linkedPartyMember={inspectedPartyMember}
         isActiveTurn={currentActive?.id === inspectedCombatant.id}
         onLogRoll={handleLogStatblockRoll}
         onAdjustHp={setHpModalCombatant}
@@ -760,7 +907,11 @@ export const CombatTrackerView: React.FC<Props> = ({
             onStatblock={openCombatantStatblock}
             onEdit={setEditingCombatant}
             onDelay={handleToggleDelay}
-            onAdd={() => setIsAddCombatantOpen(true)}
+            onGroup={setGroupModalCombatant}
+            onAdd={() => {
+              setSummonTargetCombatantId(null);
+              setIsAddCombatantOpen(true);
+            }}
             onRemove={handleRemoveCombatant}
           />
           {inspector}
@@ -821,7 +972,10 @@ export const CombatTrackerView: React.FC<Props> = ({
           </button>
 
           <button
-            onClick={() => setIsAddCombatantOpen(true)}
+            onClick={() => {
+              setSummonTargetCombatantId(null);
+              setIsAddCombatantOpen(true);
+            }}
             className="trk-btn border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200"
             title="Добавить одиночного участника или подкрепление"
           >
@@ -942,7 +1096,11 @@ export const CombatTrackerView: React.FC<Props> = ({
 
                 <button
                   onClick={handleSortByInitiative}
-                  className="trk-btn col-span-2 sm:col-span-1 bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700"
+                  className={`trk-btn col-span-2 sm:col-span-1 ${
+                    isOrderUnsorted
+                      ? 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border-amber-500/60 shadow-sm shadow-amber-500/10'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+                  }`}
                   title="Упорядочить список по убыванию инициативы"
                 >
                   <ArrowUpDown className="w-3.5 h-3.5 text-amber-400" /> Сортировать
@@ -953,49 +1111,126 @@ export const CombatTrackerView: React.FC<Props> = ({
 
           {/* Combatants Table for Initiative Entry */}
           <div className="space-y-2 max-h-[55vh] overflow-y-auto pr-1">
-            {combatants.map((c) => (
-              <div
-                key={c.id}
-                className="px-2.5 py-3 sm:p-3 bg-slate-950/80 border border-slate-800/90 rounded-xl flex items-center justify-between gap-3 hover:border-slate-700 transition"
-              >
-                <div className="flex items-center gap-3 flex-1 min-w-0">
-                  <span
-                    className={`w-2.5 h-2.5 rounded-full shrink-0 ${getCreatureTypeMeta(c.type).dotCls}`}
-                  />
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-white truncate">{c.name}</div>
-                    {/* Wraps on phones instead of losing the modifier to an ellipsis */}
-                    <div className="text-[11px] text-slate-400 sm:truncate">
-                      HP: {c.hp.max} | КД: {c.armorClass} | Мод: {c.initiativeModifier >= 0 ? `+${c.initiativeModifier}` : c.initiativeModifier}
+            {combatants.map((c, index) => {
+              const groupMeta = c.initiativeGroupId ? groupMetaById.get(c.initiativeGroupId) : undefined;
+              const effectiveCr = getCombatantCr(c, templates);
+              const linkedParty = c.sourcePartyMemberId
+                ? partyById.get(c.sourcePartyMemberId)
+                : undefined;
+
+              return (
+                <div
+                  key={c.id}
+                  style={groupMeta ? { borderLeftColor: groupMeta.color, borderLeftWidth: '4px' } : undefined}
+                  className={`px-2.5 py-3 sm:p-3 bg-slate-950/80 border rounded-xl flex items-center justify-between gap-2 sm:gap-3 hover:border-slate-700 transition ${
+                    groupMeta ? 'border-cyan-800/60' : 'border-slate-800/90'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
+                    {/* Compact Up/Down controls */}
+                    <div className="flex flex-col items-center shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleMoveOrder(index, 'up')}
+                        disabled={index === 0}
+                        aria-label={`Поднять ${c.name}`}
+                        title="Поднять выше"
+                        className="text-slate-600 hover:text-slate-200 disabled:opacity-0 p-0.5"
+                      >
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleMoveOrder(index, 'down')}
+                        disabled={index === combatants.length - 1}
+                        aria-label={`Опустить ${c.name}`}
+                        title="Опустить ниже"
+                        className="text-slate-600 hover:text-slate-200 disabled:opacity-0 p-0.5"
+                      >
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <span
+                      className={`w-2.5 h-2.5 rounded-full shrink-0 ${getCreatureTypeMeta(c.type).dotCls}`}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-sm font-bold text-white truncate">{c.name}</span>
+                        {effectiveCr && (
+                          <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">
+                            CR {effectiveCr}
+                          </span>
+                        )}
+                        {groupMeta && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 shrink-0">
+                            <Link2 className="w-2.5 h-2.5" />
+                            {groupMeta.label}
+                          </span>
+                        )}
+                      </div>
+                      {/* Wraps on phones instead of losing the modifier to an ellipsis */}
+                      <div className="text-[11px] text-slate-400 sm:truncate">
+                        HP: {c.hp.max} | КД: {c.armorClass} | Мод: {c.initiativeModifier >= 0 ? `+${c.initiativeModifier}` : c.initiativeModifier}
+                        {linkedParty?.passivePerception !== undefined &&
+                          String(linkedParty.passivePerception).trim() !== '' &&
+                          ` | ПП: ${linkedParty.passivePerception}`}
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <div className="flex items-center gap-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1">
-                    <Zap className="w-3.5 h-3.5 text-amber-400" />
-                    <span className="text-xs text-slate-400 font-semibold hidden sm:inline">Иниц:</span>
-                    <NumericInput
-                      value={c.initiative}
-                      commitOnBlur
-                      onChange={(nextInit) =>
-                        handleUpdateCombatant(c.id, { initiative: nextInit }, true)
-                      }
-                      aria-label={`Инициатива ${c.name}`}
-                      className="w-10 sm:w-12 bg-transparent text-center font-bold text-white text-sm focus:outline-none focus:text-amber-400"
-                    />
+                  <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                    {c.type === 'player' && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenSummonForCombatant(c)}
+                        className="p-1.5 text-cyan-400/80 hover:text-cyan-300 hover:bg-cyan-950/50 rounded-lg transition"
+                        title={`Добавить призыв в инициативу героя (${c.name})`}
+                        aria-label={`Призыв для ${c.name}`}
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setGroupModalCombatant(c)}
+                      className={`p-1.5 rounded-lg transition ${
+                        groupMeta
+                          ? 'bg-cyan-500/20 text-cyan-300'
+                          : 'text-slate-500 hover:text-cyan-300 hover:bg-slate-800'
+                      }`}
+                      title={groupMeta ? `${groupMeta.label} — настроить группу` : 'Объединить в группу инициативы'}
+                      aria-label={`Группа инициативы: ${c.name}`}
+                    >
+                      <Link2 className="w-3.5 h-3.5" />
+                    </button>
+
+                    <div className="flex items-center gap-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1">
+                      <Zap className="w-3.5 h-3.5 text-amber-400" />
+                      <span className="text-xs text-slate-400 font-semibold hidden sm:inline">Иниц:</span>
+                      <NumericInput
+                        value={c.initiative}
+                        commitOnBlur
+                        onChange={(nextInit) =>
+                          handleUpdateCombatant(c.id, { initiative: nextInit }, false)
+                        }
+                        aria-label={`Инициатива ${c.name}`}
+                        className="w-10 sm:w-12 bg-transparent text-center font-bold text-white text-sm focus:outline-none focus:text-amber-400"
+                      />
+                    </div>
+
+                    <button
+                      onClick={() => handleRemoveCombatant(c.id)}
+                      className="p-1.5 text-slate-500 hover:text-red-400 rounded-lg transition"
+                      title="Удалить"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
-
-                  <button
-                    onClick={() => handleRemoveCombatant(c.id)}
-                    className="p-1.5 text-slate-500 hover:text-red-400 rounded-lg transition"
-                    title="Удалить"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {/* Start Combat Button */}
@@ -1118,7 +1353,11 @@ export const CombatTrackerView: React.FC<Props> = ({
 
               <button
                 onClick={handleSortByInitiative}
-                className="trk-btn border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white"
+                className={`trk-btn ${
+                  isOrderUnsorted
+                    ? 'border-amber-500/60 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 shadow-sm shadow-amber-500/10'
+                    : 'border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white'
+                }`}
                 title="Пересортировать всех участников по инициативе (текущий ход сохранится)"
               >
                 <ArrowUpDown className="w-3.5 h-3.5 text-amber-400" />
@@ -1155,8 +1394,16 @@ export const CombatTrackerView: React.FC<Props> = ({
               const linkedTemplate = combatant.templateId
                 ? templates.find((template) => template.id === combatant.templateId)
                 : undefined;
+              const linkedPartyMember = combatant.sourcePartyMemberId
+                ? partyById.get(combatant.sourcePartyMemberId)
+                : undefined;
+              const groupMeta = combatant.initiativeGroupId
+                ? groupMetaById.get(combatant.initiativeGroupId)
+                : undefined;
               const hasStatblockData = Boolean(
-                combatant.statblock ||
+                combatant.type === 'player' ||
+                  linkedPartyMember ||
+                  combatant.statblock ||
                   linkedTemplate?.statblock ||
                   combatant.actionsAndAttacks ||
                   combatant.sourceUrl
@@ -1178,6 +1425,11 @@ export const CombatTrackerView: React.FC<Props> = ({
               return (
                 <div
                   key={combatant.id}
+                  style={
+                    groupMeta
+                      ? { borderLeftColor: groupMeta.color, borderLeftWidth: '4px' }
+                      : undefined
+                  }
                   className={`relative rounded-2xl transition-all border ${
                     isActive
                       ? 'bg-slate-900 border-amber-500 ring-2 ring-amber-500/40 shadow-xl shadow-amber-500/10'
@@ -1247,7 +1499,7 @@ export const CombatTrackerView: React.FC<Props> = ({
                                 ? 'bg-amber-500 text-slate-950 font-black'
                                 : 'bg-slate-950 border border-slate-800 text-slate-200 hover:border-amber-500/50'
                             }`}
-                            title="Нажмите, чтобы быстро изменить инициативу (текущий ход сохранится)"
+                            title="Нажмите, чтобы быстро изменить инициативу (порядок обновится по кнопке «Сортировать»)"
                           >
                             {combatant.initiative}
                           </button>
@@ -1306,6 +1558,29 @@ export const CombatTrackerView: React.FC<Props> = ({
                           <span className="flex items-center gap-1 font-semibold text-slate-300 text-xs">
                             <Shield className="w-3 h-3 text-blue-400" /> КД {combatant.armorClass}
                           </span>
+
+                          {linkedPartyMember?.passivePerception !== undefined &&
+                            String(linkedPartyMember.passivePerception).trim() !== '' && (
+                              <span
+                                className="flex items-center gap-1 font-semibold text-emerald-300/90 text-xs"
+                                title="Пассивное восприятие"
+                              >
+                                <Eye className="w-3 h-3 text-emerald-400" /> ПП{' '}
+                                {linkedPartyMember.passivePerception}
+                              </span>
+                            )}
+
+                          {groupMeta && (
+                            <button
+                              type="button"
+                              onClick={() => setGroupModalCombatant(combatant)}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] font-semibold bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 transition"
+                              title="Настроить группу инициативы"
+                            >
+                              <Link2 className="w-2.5 h-2.5" />
+                              {groupMeta.label}
+                            </button>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -1447,6 +1722,24 @@ export const CombatTrackerView: React.FC<Props> = ({
                           💀
                         </button>
 
+                        <button
+                          type="button"
+                          onClick={() => setGroupModalCombatant(combatant)}
+                          aria-label={`Группа инициативы: ${combatant.name}`}
+                          className={`p-2 min-[390px]:p-2.5 rounded-lg text-xs transition ${
+                            groupMeta
+                              ? 'bg-cyan-500/20 text-cyan-300'
+                              : 'text-slate-500 hover:text-cyan-300 bg-slate-900 sm:bg-transparent'
+                          }`}
+                          title={
+                            groupMeta
+                              ? `${groupMeta.label} — настроить группу`
+                              : 'Объединить в группу инициативы / призыв'
+                          }
+                        >
+                          <Link2 className="w-4 h-4" />
+                        </button>
+
                         {hasStatblockData && (
                           <button
                             type="button"
@@ -1457,7 +1750,11 @@ export const CombatTrackerView: React.FC<Props> = ({
                                 ? 'bg-amber-500/20 text-amber-300'
                                 : 'text-slate-500 hover:text-amber-300 bg-slate-900 sm:bg-transparent'
                             }`}
-                            title="Открыть статблок"
+                            title={
+                              combatant.type === 'player'
+                                ? 'Открыть карточку героя'
+                                : 'Открыть статблок'
+                            }
                           >
                             <BookOpen className="w-4 h-4" />
                           </button>
@@ -1557,18 +1854,52 @@ export const CombatTrackerView: React.FC<Props> = ({
 
       <AddCombatantModal
         isOpen={isAddCombatantOpen}
-        onClose={() => setIsAddCombatantOpen(false)}
+        onClose={() => {
+          setIsAddCombatantOpen(false);
+          setSummonTargetCombatantId(null);
+        }}
         templates={templates}
         party={party}
         existingCombatants={combatState?.combatants || []}
         diceSystem={combatState?.diceSystem || 'd20'}
-        onAddCombatants={(newOnes) => {
+        initialAttachToCombatantId={summonTargetCombatantId}
+        onAddCombatants={(newOnes, options) => {
           const state = combatState ?? createInitialCombatState();
-          const { sortedCombatants, nextTurnIndex } = sortCombatantsPreservingTurn(
-            [...state.combatants, ...newOnes],
-            state.currentTurnIndex,
-            state.isActive
-          );
+          if (options?.attachToCombatantId) {
+            const { combatants: groupedCombatants, nextTurnIndex } = attachNewCombatantsToGroup(
+              state.combatants,
+              newOnes,
+              options.attachToCombatantId,
+              state.currentTurnIndex,
+              state.isActive
+            );
+            const targetName =
+              state.combatants.find((c) => c.id === options.attachToCombatantId)?.name || 'группу';
+            onUpdateCombatState({
+              ...state,
+              combatants: groupedCombatants,
+              currentTurnIndex: nextTurnIndex,
+              log: [
+                {
+                  id: makeLogId('summon'),
+                  timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                  round: state.round,
+                  message: `Добавлено в инициативу (${targetName}): ${newOnes.map((c) => c.name).join(', ')}`,
+                  type: 'system',
+                },
+                ...state.log,
+              ],
+            });
+            return;
+          }
+
+          const combined = [...state.combatants, ...newOnes];
+          const { sortedCombatants, nextTurnIndex } = state.isActive
+            ? sortCombatantsPreservingTurn(combined, state.currentTurnIndex, state.isActive)
+            : {
+                sortedCombatants: sortCombatantsForPreparation(combined, templates),
+                nextTurnIndex: 0,
+              };
           onUpdateCombatState({
             ...state,
             combatants: sortedCombatants,
@@ -1577,12 +1908,25 @@ export const CombatTrackerView: React.FC<Props> = ({
         }}
       />
 
+      <InitiativeGroupModal
+        isOpen={groupModalCombatant !== null}
+        onClose={() => setGroupModalCombatant(null)}
+        combatant={groupModalCombatant}
+        combatants={combatState?.combatants || []}
+        onMergeIntoGroup={handleMergeIntoGroup}
+        onRemoveFromGroup={handleRemoveFromGroup}
+        onDisbandGroup={handleDisbandGroup}
+        onMoveMember={handleMoveGroupMemberById}
+        onAddSummon={handleOpenSummonForCombatant}
+      />
+
       {modalStatblockCombatant && (
         <CombatantStatblockModal
           isOpen
           onClose={() => setModalStatblockCombatant(null)}
           combatant={modalStatblockCombatant}
           linkedTemplate={modalStatblockTemplate}
+          linkedPartyMember={modalStatblockPartyMember}
           isActiveTurn={currentActive?.id === modalStatblockCombatant.id}
           onLogRoll={handleLogStatblockRoll}
           onAdjustHp={(target) => {

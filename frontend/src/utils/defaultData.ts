@@ -233,6 +233,7 @@ export const DEFAULT_ENCOUNTERS: Encounter[] = [
       {
         id: 'enc-m-1',
         templateId: defaultGoblinArcher.id,
+        cr: defaultGoblinArcher.cr,
         name: defaultGoblinArcher.name,
         type: defaultGoblinArcher.type,
         count: 3,
@@ -246,6 +247,7 @@ export const DEFAULT_ENCOUNTERS: Encounter[] = [
       {
         id: 'enc-m-2',
         templateId: defaultOgre.id,
+        cr: defaultOgre.cr,
         name: defaultOgre.name,
         type: defaultOgre.type,
         count: 1,

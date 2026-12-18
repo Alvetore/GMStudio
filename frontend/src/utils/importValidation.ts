@@ -270,6 +270,7 @@ function validateEncounters(value: unknown, errors: string[]): void {
       }
       optionalString(monster.templateId, `${monsterPath}.templateId`, errors);
       optionalString(monster.catalogId, `${monsterPath}.catalogId`, errors);
+      optionalString(monster.cr, `${monsterPath}.cr`, errors);
       optionalString(monster.notes, `${monsterPath}.notes`, errors);
       optionalString(monster.actionsAndAttacks, `${monsterPath}.actionsAndAttacks`, errors);
       if (monster.statblock !== undefined) {
@@ -359,6 +360,7 @@ function validateCombatants(value: unknown, errors: string[]): void {
       validateStatblock(combatant.statblock, `${path}.statblock`, errors);
     }
     optionalString(combatant.catalogId, `${path}.catalogId`, errors);
+    optionalString(combatant.cr, `${path}.cr`, errors);
     optionalString(combatant.sourceUrl, `${path}.sourceUrl`, errors);
     if (
       isString(combatant.sourceUrl) &&
@@ -375,6 +377,13 @@ function validateCombatants(value: unknown, errors: string[]): void {
     }
     optionalString(combatant.templateId, `${path}.templateId`, errors);
     optionalString(combatant.sourcePartyMemberId, `${path}.sourcePartyMemberId`, errors);
+    optionalString(combatant.initiativeGroupId, `${path}.initiativeGroupId`, errors);
+    if (
+      combatant.groupOrderLocked !== undefined &&
+      typeof combatant.groupOrderLocked !== 'boolean'
+    ) {
+      pushError(errors, `${path}.groupOrderLocked`, 'ожидалось boolean');
+    }
     if (
       combatant.notesVisibleByDefault !== undefined &&
       typeof combatant.notesVisibleByDefault !== 'boolean'

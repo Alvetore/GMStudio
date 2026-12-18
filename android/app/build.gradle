@@ -20,7 +20,7 @@ android {
         applicationId 'com.rpg.soundscape'
         minSdk 24
         targetSdk 35
-        versionCode 8
+        versionCode 9
         versionName = new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version
         resConfigs 'ru', 'en'
     }

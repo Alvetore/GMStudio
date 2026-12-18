@@ -23,6 +23,7 @@ interface Props {
   onStatblock: (c: Combatant) => void;
   onEdit: (c: Combatant) => void;
   onDelay: (id: string) => void;
+  onGroup?: (c: Combatant) => void;
   onAdd: () => void;
   onRemove: (id: string) => void;
 }
@@ -180,6 +181,9 @@ export function CombatGameView(props: Props) {
                 <button className="game-btn" onClick={() => props.onCondition(c)}>+ Статус</button>
                 <button className="game-btn" onClick={() => props.onStatblock(c)}>Статблок</button>
                 <button className="game-btn" onClick={() => props.onDelay(c.id)}>{c.isDelayed ? 'Вернуть' : 'Задержать'}</button>
+                {props.onGroup && (
+                  <button className="game-btn" onClick={() => props.onGroup!(c)} aria-label={`Группа: ${c.name}`}>Группа</button>
+                )}
                 <button className="game-btn" onClick={() => props.onEdit(c)}>Изменить</button>
                 <button className="game-btn game-hit" onClick={() => props.onRemove(c.id)}>Удалить</button>
               </div>}

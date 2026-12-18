@@ -136,6 +136,7 @@ export const EncounterFormModal: React.FC<Props> = ({
       id: `enc-m-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       templateId: tpl.id,
       catalogId: tpl.catalogId,
+      cr: tpl.cr,
       name: tpl.name,
       type: tpl.type,
       count: 1,

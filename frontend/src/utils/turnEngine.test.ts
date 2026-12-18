@@ -354,6 +354,60 @@ describe('applyMoveOrder', () => {
     const current = state({ combatants: [a, b], currentTurnIndex: 0 });
     expect(applyMoveOrder(current, 0, 'up')).toBe(current);
   });
+
+  it('locks group order when swapping members inside an initiative group', () => {
+    const hero = combatant({
+      id: 'hero',
+      name: 'Герой',
+      type: 'player',
+      initiative: 15,
+      initiativeGroupId: 'g1',
+    });
+    const summon = combatant({
+      id: 'summon',
+      name: 'Волк',
+      type: 'ally',
+      initiative: 15,
+      initiativeGroupId: 'g1',
+    });
+
+    const moved = applyMoveOrder(
+      state({ combatants: [hero, summon], currentTurnIndex: 0 }),
+      0,
+      'down'
+    );
+
+    expect(moved.combatants.map((c) => c.id)).toEqual(['summon', 'hero']);
+    expect(moved.combatants.every((c) => c.groupOrderLocked === true)).toBe(true);
+    expect(moved.currentTurnIndex).toBe(1);
+  });
+
+  it('moves an entire initiative group together when crossing a group boundary', () => {
+    const goblin = combatant({ id: 'gob', name: 'Гоблин', initiative: 20 });
+    const hero = combatant({
+      id: 'hero',
+      name: 'Герой',
+      type: 'player',
+      initiative: 15,
+      initiativeGroupId: 'g1',
+    });
+    const summon = combatant({
+      id: 'summon',
+      name: 'Волк',
+      type: 'ally',
+      initiative: 15,
+      initiativeGroupId: 'g1',
+    });
+
+    const moved = applyMoveOrder(
+      state({ combatants: [goblin, hero, summon], currentTurnIndex: 1 }),
+      1,
+      'up'
+    );
+
+    expect(moved.combatants.map((c) => c.id)).toEqual(['hero', 'summon', 'gob']);
+    expect(moved.currentTurnIndex).toBe(0);
+  });
 });
 
 describe('buildResetCombat', () => {

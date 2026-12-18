@@ -30,6 +30,7 @@ import { convertCatalogMonsterToTemplate } from './utils/catalogToTemplate';
 import {
   createCombatantsFromEncounter,
   getMaxExistingCombatantNumber,
+  sortCombatantsForPreparation,
   sortCombatantsPreservingTurn,
 } from './utils/combatUtils';
 import { syncPartyHpWithCombat, syncCombatHpWithMember } from './utils/partySync';
@@ -762,6 +763,8 @@ export const App: React.FC = () => {
       ...createCombatantsFromEncounter(enc, templates, diceSystem, combatants, 'enc-m')
     );
 
+    const preparedCombatants = sortCombatantsForPreparation(combatants, templates);
+
     // 3. Resolve the linked soundtrack before building the log entry.
     const { preset: soundPreset, crossfadeSec } = resolveEncounterSound(enc, presets);
     const autoplaySound =
@@ -771,7 +774,7 @@ export const App: React.FC = () => {
       isActive: false, // Pre-combat phase so GM can review initiative rolls
       round: 1,
       currentTurnIndex: 0,
-      combatants,
+      combatants: preparedCombatants,
       log: [
         {
           id: makeLogId('enc-start'),
@@ -886,11 +889,17 @@ export const App: React.FC = () => {
       sourcePartyMemberId: hero.id,
     };
 
-    const { sortedCombatants, nextTurnIndex } = sortCombatantsPreservingTurn(
-      [...state.combatants, newCombatant],
-      state.currentTurnIndex,
-      state.isActive
-    );
+    const combinedCombatants = [...state.combatants, newCombatant];
+    const { sortedCombatants, nextTurnIndex } = state.isActive
+      ? sortCombatantsPreservingTurn(
+          combinedCombatants,
+          state.currentTurnIndex,
+          state.isActive
+        )
+      : {
+          sortedCombatants: sortCombatantsForPreparation(combinedCombatants, templates),
+          nextTurnIndex: 0,
+        };
 
     const newLog = [
       {
@@ -944,6 +953,11 @@ export const App: React.FC = () => {
       groupRollVal = total;
     }
 
+    const sharedGroupId =
+      count > 1 && options.groupInitiative
+        ? `grp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+        : undefined;
+
     for (let i = 1; i <= count; i++) {
       const num = maxExistingNumber + i;
       const name = maxExistingNumber > 0 || count > 1 ? `${baseName} ${num}` : baseName;
@@ -975,19 +989,23 @@ export const App: React.FC = () => {
         actionsAndAttacks: tpl.actionsAndAttacks,
         statblock: cloneStatblock(tpl.statblock),
         catalogId: tpl.catalogId,
+        cr: tpl.cr,
         sourceUrl: tpl.sourceUrl,
         notesVisibleByDefault: Boolean(tpl.notesVisibleByDefault),
         isDefeated: false,
         isDelayed: false,
         templateId: tpl.id,
+        initiativeGroupId: sharedGroupId,
       });
     }
 
-    const { sortedCombatants, nextTurnIndex } = sortCombatantsPreservingTurn(
-      [...state.combatants, ...newCombatants],
-      state.currentTurnIndex,
-      state.isActive
-    );
+    const combined = [...state.combatants, ...newCombatants];
+    const { sortedCombatants, nextTurnIndex } = state.isActive
+      ? sortCombatantsPreservingTurn(combined, state.currentTurnIndex, state.isActive)
+      : {
+          sortedCombatants: sortCombatantsForPreparation(combined, templates),
+          nextTurnIndex: 0,
+        };
 
     const modeText =
       options.initiativeMode === 'manual'
@@ -1275,6 +1293,10 @@ export const App: React.FC = () => {
                     onAddToCombat={handleAddCreatureToCombat}
                     onAddToCombatWithOptions={handleAddCreatureToCombatWithOptions}
                     onNavigateToCombat={() => setActiveTab('combat')}
+                    encounters={encounters}
+                    onSaveEncounter={handleSaveSingleEncounter}
+                    onStartEncounterCombat={handleStartCombatFromEncounter}
+                    onNavigateToEncounters={() => setActiveTab('encounters')}
                     diceSystem={combatState?.diceSystem || 'd20'}
                   />
                 )}

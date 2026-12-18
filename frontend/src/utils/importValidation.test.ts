@@ -202,4 +202,21 @@ describe('validateImportData', () => {
     expect(errors).toContain('activeCombat.currentTurnIndex: ожидалось неотрицательное число');
     expect(errors).toContain('activeCombat.combatants[0].sourceUrl: ожидалась http(s)-ссылка');
   });
+
+  it('validates cr and initiative group fields on encounters and combatants', () => {
+    const valid = structuredClone(validPayload) as Record<string, unknown>;
+    const encMonsters = ((valid.encounters as Array<Record<string, unknown>>)[0].monsters as Array<Record<string, unknown>>);
+    encMonsters[0].cr = '1/4';
+    const comb0 = ((valid.activeCombat as Record<string, unknown>).combatants as Array<Record<string, unknown>>)[0];
+    comb0.cr = '1/4';
+    comb0.initiativeGroupId = 'grp-1';
+    comb0.groupOrderLocked = true;
+    expect(validateImportData(valid)).toEqual([]);
+
+    const invalid = structuredClone(validPayload) as Record<string, unknown>;
+    ((invalid.activeCombat as Record<string, unknown>).combatants as Array<Record<string, unknown>>)[0].groupOrderLocked = 'yes';
+    expect(validateImportData(invalid)).toContain(
+      'activeCombat.combatants[0].groupOrderLocked: ожидалось boolean'
+    );
+  });
 });

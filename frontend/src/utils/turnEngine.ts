@@ -1,9 +1,10 @@
 import { ActiveCombatState, CombatLogEntry } from '../types/combat';
 import {
-  sortCombatantsPreservingTurn,
+  cleanupSingletonGroups,
   findNextTurn,
   findPrevTurn,
   isCombatantEligibleForTurn,
+  sortCombatantsPreservingTurn,
 } from './combatUtils';
 
 /**
@@ -214,7 +215,7 @@ export function applyRemoveCombatant(
 ): ActiveCombatState {
   const idx = state.combatants.findIndex((c) => c.id === id);
   if (idx === -1) return state;
-  const updated = state.combatants.filter((c) => c.id !== id);
+  const updated = cleanupSingletonGroups(state.combatants.filter((c) => c.id !== id));
 
   let nextTurnIndex = state.currentTurnIndex;
   let nextRound = state.round;
@@ -289,12 +290,18 @@ export function applyToggleDelay(
   const fromIndex = state.combatants.findIndex((c) => c.id === combatantId);
   const reordered = [...state.combatants];
   const [moved] = reordered.splice(fromIndex, 1);
-  reordered.push({ ...moved, isDelayed: true });
+  reordered.push({
+    ...moved,
+    isDelayed: true,
+    initiativeGroupId: undefined,
+    groupOrderLocked: undefined,
+  });
+  const cleanedReordered = cleanupSingletonGroups(reordered);
 
   let nextTurnIndex: number;
   if (activeId === combatantId) {
-    const movedIndex = reordered.length - 1;
-    const nextEligible = reordered.findIndex(
+    const movedIndex = cleanedReordered.length - 1;
+    const nextEligible = cleanedReordered.findIndex(
       (combatant, index) =>
         index >= fromIndex && index < movedIndex && isCombatantEligibleForTurn(combatant)
     );
@@ -304,19 +311,19 @@ export function applyToggleDelay(
       // Nobody else can act before the delayed combatant. Keep the turn on
       // them and clear the marker so it cannot stay stuck forever.
       nextTurnIndex = movedIndex;
-      reordered[movedIndex] = { ...reordered[movedIndex], isDelayed: false };
+      cleanedReordered[movedIndex] = { ...cleanedReordered[movedIndex], isDelayed: false };
     }
   } else {
-    const activeIndex = reordered.findIndex((c) => c.id === activeId);
+    const activeIndex = cleanedReordered.findIndex((c) => c.id === activeId);
     nextTurnIndex =
       activeIndex !== -1
         ? activeIndex
-        : Math.max(0, Math.min(state.currentTurnIndex, reordered.length - 1));
+        : Math.max(0, Math.min(state.currentTurnIndex, cleanedReordered.length - 1));
   }
 
   return {
     ...state,
-    combatants: reordered,
+    combatants: cleanedReordered,
     currentTurnIndex: nextTurnIndex,
     log: [
       makeLog(`${target.name} задерживает ход и переносится в конец раунда`),
@@ -334,6 +341,77 @@ export function applyMoveOrder(
   if (targetIndex < 0 || targetIndex >= state.combatants.length) return state;
 
   const list = [...state.combatants];
+  const activeId =
+    state.currentTurnIndex >= 0 && state.currentTurnIndex < list.length
+      ? list[state.currentTurnIndex]?.id
+      : null;
+
+  const current = list[index];
+  const neighbor = list[targetIndex];
+  const currentGroup = current.initiativeGroupId;
+  const neighborGroup = neighbor.initiativeGroupId;
+
+  // 1. Moving within the same initiative group: swap and mark group order as manually locked
+  if (currentGroup && currentGroup === neighborGroup) {
+    const [moved] = list.splice(index, 1);
+    list.splice(targetIndex, 0, moved);
+    const lockedList = list.map((item) =>
+      item.initiativeGroupId === currentGroup ? { ...item, groupOrderLocked: true } : item
+    );
+    const nextTurnIndex = activeId
+      ? Math.max(0, lockedList.findIndex((item) => item.id === activeId))
+      : state.currentTurnIndex;
+    return {
+      ...state,
+      combatants: lockedList,
+      currentTurnIndex: nextTurnIndex,
+    };
+  }
+
+  // 2. Moving across a group boundary: keep initiative groups contiguous by moving whole blocks
+  if (currentGroup || neighborGroup) {
+    const findBlockRange = (pos: number): [number, number] => {
+      const gid = list[pos].initiativeGroupId;
+      if (!gid) return [pos, pos];
+      let start = pos;
+      let end = pos;
+      while (start > 0 && list[start - 1].initiativeGroupId === gid) start -= 1;
+      while (end < list.length - 1 && list[end + 1].initiativeGroupId === gid) end += 1;
+      return [start, end];
+    };
+
+    const [curStart, curEnd] = findBlockRange(index);
+    const [nbrStart, nbrEnd] = findBlockRange(targetIndex);
+
+    const curSlice = list.slice(curStart, curEnd + 1);
+    const nbrSlice = list.slice(nbrStart, nbrEnd + 1);
+
+    const reordered =
+      direction === 'up'
+        ? [
+            ...list.slice(0, nbrStart),
+            ...curSlice,
+            ...nbrSlice,
+            ...list.slice(curEnd + 1),
+          ]
+        : [
+            ...list.slice(0, curStart),
+            ...nbrSlice,
+            ...curSlice,
+            ...list.slice(nbrEnd + 1),
+          ];
+
+    const nextTurnIndex = activeId
+      ? Math.max(0, reordered.findIndex((item) => item.id === activeId))
+      : state.currentTurnIndex;
+    return {
+      ...state,
+      combatants: reordered,
+      currentTurnIndex: nextTurnIndex,
+    };
+  }
+
+  // 3. Plain swap between two ungrouped combatants
   const [moved] = list.splice(index, 1);
   list.splice(targetIndex, 0, moved);
 

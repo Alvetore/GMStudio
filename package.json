@@ -1,6 +1,6 @@
 {
   "name": "gm-studio",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "GM Studio — десктопное приложение для ведущих НРИ: трекер инициативы с энкаунтерами и 16-канальный звуковой пульт",
   "main": "electron/main.cjs",
   "scripts": {

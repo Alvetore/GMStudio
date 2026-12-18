@@ -177,7 +177,9 @@ export const EditCombatantModal: React.FC<Props> = ({
                 Инициатива в бою
               </span>
               <span className="text-[11px] text-slate-400">
-                При изменении список автоматически пересортируется
+                {combatant.initiativeGroupId
+                  ? 'Обновится для всей группы; порядок — по кнопке «Сортировать»'
+                  : 'Порядок обновится по кнопке «Сортировать»'}
               </span>
             </div>
 

@@ -1,7 +1,13 @@
-import React, { useState, useMemo, useEffect, useDeferredValue, useRef } from 'react';
-import { CreatureTemplate, CreatureType, DiceSystem } from '../../types/combat';
+import React, { useState, useMemo, useEffect, useDeferredValue, useRef, useCallback } from 'react';
+import { CreatureTemplate, CreatureType, DiceSystem, Encounter } from '../../types/combat';
 import { CatalogMonster, BestiarySection } from '../../types/bestiary';
 import { convertCatalogMonsterToTemplate } from '../../utils/catalogToTemplate';
+import {
+  addMonsterToEncounter,
+  createQuickEncounter,
+  EncounterDragSource,
+  updateEncounterMonsterCount,
+} from '../../utils/encounterBuilder';
 import { getCreatureTypeMeta } from '../../utils/creatureType';
 import { pluralize } from '../../utils/plural';
 import {
@@ -16,6 +22,13 @@ import { TemplateFormModal } from './TemplateFormModal';
 import { CatalogMonsterDetailsModal } from './CatalogMonsterDetailsModal';
 import { ImportMonsterModal } from './ImportMonsterModal';
 import { AddToCombatModal, AddToCombatOptions } from '../combat/AddToCombatModal';
+import {
+  ActiveCardDrag,
+  DropImpactBurst,
+  DropImpactFx,
+  EncounterDropDock,
+  HearthstoneDragCard,
+} from './EncounterDropDock';
 import {
   Plus,
   Search,
@@ -41,6 +54,8 @@ import {
   Crown,
   X,
   FileText,
+  GripVertical,
+  Scroll,
 } from 'lucide-react';
 
 /**
@@ -62,6 +77,10 @@ interface Props {
   onAddToCombat?: (template: CreatureTemplate) => void;
   onAddToCombatWithOptions?: (options: AddToCombatOptions) => void;
   onNavigateToCombat?: () => void;
+  encounters?: Encounter[];
+  onSaveEncounter?: (encounter: Encounter) => void;
+  onStartEncounterCombat?: (encounter: Encounter) => void;
+  onNavigateToEncounters?: () => void;
   diceSystem?: DiceSystem;
 }
 
@@ -73,6 +92,10 @@ export const TemplatesView: React.FC<Props> = ({
   onAddToCombat,
   onAddToCombatWithOptions,
   onNavigateToCombat,
+  encounters = [],
+  onSaveEncounter,
+  onStartEncounterCombat,
+  onNavigateToEncounters,
   diceSystem = 'd20',
 }) => {
   // Current active section: 'saved' | '5e24' | '5e14'
@@ -292,6 +315,196 @@ export const TemplatesView: React.FC<Props> = ({
   };
 
   const canAddToCombat = Boolean(onAddToCombatWithOptions || onAddToCombat);
+  const canBuildEncounter = Boolean(onSaveEncounter);
+
+  // Hearthstone-style Drag-to-Encounter dock state
+  const [selectedEncounterId, setSelectedEncounterId] = useState<string>(
+    () => encounters[0]?.id || ''
+  );
+  const [isDockExpanded, setIsDockExpanded] = useState(false);
+  const [activeDrag, setActiveDrag] = useState<ActiveCardDrag | null>(null);
+  const [slammedMonster, setSlammedMonster] = useState<{ id: string; seq: number } | null>(null);
+  const [impacts, setImpacts] = useState<DropImpactFx[]>([]);
+  const dropZoneRef = useRef<HTMLDivElement | null>(null);
+  const pendingDragRef = useRef<{
+    source: EncounterDragSource;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    immediate: boolean;
+    started: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    if (encounters.length === 0) {
+      if (selectedEncounterId !== '') setSelectedEncounterId('');
+      return;
+    }
+    if (!selectedEncounterId || !encounters.some((enc) => enc.id === selectedEncounterId)) {
+      setSelectedEncounterId(encounters[0].id);
+    }
+  }, [encounters, selectedEncounterId]);
+
+  const selectedEncounter = useMemo(
+    () => encounters.find((enc) => enc.id === selectedEncounterId) ?? encounters[0] ?? null,
+    [encounters, selectedEncounterId]
+  );
+
+  const triggerDropImpact = useCallback((x: number, y: number) => {
+    const id = `fx-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    setImpacts((prev) => [...prev, { id, x, y }]);
+    window.setTimeout(() => {
+      setImpacts((prev) => prev.filter((item) => item.id !== id));
+    }, 600);
+  }, []);
+
+  const handleDropSourceIntoEncounter = useCallback(
+    (source: EncounterDragSource, impactX?: number, impactY?: number) => {
+      if (!onSaveEncounter) return;
+      const baseEncounter = selectedEncounter ?? createQuickEncounter('Новый энкаунтер');
+      const { encounter: nextEncounter, monsterId } = addMonsterToEncounter(baseEncounter, source);
+      onSaveEncounter(nextEncounter);
+      setSelectedEncounterId(nextEncounter.id);
+      setIsDockExpanded(true);
+      setSlammedMonster({ id: monsterId, seq: Date.now() });
+
+      if (typeof impactX === 'number' && typeof impactY === 'number') {
+        triggerDropImpact(impactX, impactY);
+      } else if (dropZoneRef.current) {
+        const rect = dropZoneRef.current.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          triggerDropImpact(rect.left + rect.width / 2, rect.top + rect.height / 2);
+        }
+      }
+    },
+    [onSaveEncounter, selectedEncounter, triggerDropImpact]
+  );
+
+  const handleCreateQuickEncounter = useCallback(
+    (title: string) => {
+      if (!onSaveEncounter) return;
+      const created = createQuickEncounter(title);
+      onSaveEncounter(created);
+      setSelectedEncounterId(created.id);
+      setIsDockExpanded(true);
+    },
+    [onSaveEncounter]
+  );
+
+  const handleUpdateDockMonsterCount = useCallback(
+    (monsterId: string, delta: number) => {
+      if (!onSaveEncounter || !selectedEncounter) return;
+      const updated = updateEncounterMonsterCount(selectedEncounter, monsterId, delta);
+      onSaveEncounter(updated);
+    },
+    [onSaveEncounter, selectedEncounter]
+  );
+
+  const isPointOverDropZone = useCallback((x: number, y: number): boolean => {
+    const el = dropZoneRef.current;
+    if (!el) return false;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    return (
+      x >= rect.left - 16 &&
+      x <= rect.right + 16 &&
+      y >= rect.top - 32 &&
+      y <= rect.bottom + 24
+    );
+  }, []);
+
+  const handleCardPointerDown = useCallback(
+    (
+      e: React.PointerEvent,
+      source: EncounterDragSource,
+      immediate: boolean = false
+    ) => {
+      if (!canBuildEncounter) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+      if (!immediate) {
+        // On touch devices keep card body free for natural scrolling; drag via grip handle.
+        if (e.pointerType !== 'mouse') return;
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('button, a, input, select, textarea, label')) return;
+      }
+
+      pendingDragRef.current = {
+        source,
+        startX: e.clientX,
+        startY: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        immediate,
+        started: false,
+      };
+    },
+    [canBuildEncounter]
+  );
+
+  useEffect(() => {
+    if (!canBuildEncounter) return;
+
+    const clamp = (val: number, min: number, max: number) => Math.max(min, Math.min(max, val));
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const pending = pendingDragRef.current;
+      if (!pending) return;
+
+      const dx = e.clientX - pending.startX;
+      const dy = e.clientY - pending.startY;
+      if (!pending.started) {
+        const threshold = pending.immediate ? 4 : 8;
+        if (Math.hypot(dx, dy) < threshold) return;
+        pending.started = true;
+        window.getSelection?.()?.removeAllRanges?.();
+        document.body.style.userSelect = 'none';
+      }
+
+      const vx = e.clientX - pending.lastX;
+      const vy = e.clientY - pending.lastY;
+      pending.lastX = e.clientX;
+      pending.lastY = e.clientY;
+
+      const rotateZ = clamp(vx * 0.65, -16, 16);
+      const tiltY = clamp(vx * 0.9, -22, 22);
+      const tiltX = clamp(-vy * 0.6, -14, 14);
+      const isOverDropZone = isPointOverDropZone(e.clientX, e.clientY);
+
+      setActiveDrag({
+        source: pending.source,
+        x: e.clientX,
+        y: e.clientY,
+        tiltX,
+        tiltY,
+        rotateZ,
+        isOverDropZone,
+      });
+    };
+
+    const handlePointerEnd = (e: PointerEvent) => {
+      const pending = pendingDragRef.current;
+      if (!pending) return;
+      pendingDragRef.current = null;
+      document.body.style.userSelect = '';
+
+      if (pending.started && e.type === 'pointerup' && isPointOverDropZone(e.clientX, e.clientY)) {
+        handleDropSourceIntoEncounter(pending.source, e.clientX, e.clientY);
+      }
+      setActiveDrag(null);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('pointerup', handlePointerEnd);
+    window.addEventListener('pointercancel', handlePointerEnd);
+    return () => {
+      document.body.style.userSelect = '';
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerEnd);
+      window.removeEventListener('pointercancel', handlePointerEnd);
+    };
+  }, [canBuildEncounter, handleDropSourceIntoEncounter, isPointOverDropZone]);
 
   const handleOpenAddToCombat = (creature: CreatureTemplate | CatalogMonster) => {
     setCombatCandidate(creature);
@@ -330,10 +543,22 @@ export const TemplatesView: React.FC<Props> = ({
   };
 
   return (
-    <div className="space-y-4 sm:space-y-6">
+    <div
+      className={`space-y-4 sm:space-y-6 ${
+        canBuildEncounter ? (isDockExpanded ? 'pb-52' : 'pb-20') : ''
+      }`}
+    >
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 bg-slate-900/95 text-white border border-slate-700 shadow-2xl rounded-2xl px-4 py-3 flex items-center gap-3 animate-in fade-in slide-in-from-bottom-3 duration-200 backdrop-blur-md">
+        <div
+          className={`fixed right-6 z-50 bg-slate-900/95 text-white border border-slate-700 shadow-2xl rounded-2xl px-4 py-3 flex items-center gap-3 animate-in fade-in slide-in-from-bottom-3 duration-200 backdrop-blur-md ${
+            canBuildEncounter
+              ? isDockExpanded
+                ? 'bottom-72 md:bottom-48'
+                : 'bottom-44 md:bottom-20'
+              : 'bottom-28 md:bottom-6'
+          }`}
+        >
           <div className="w-7 h-7 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold text-xs">
             ✓
           </div>
@@ -630,10 +855,23 @@ export const TemplatesView: React.FC<Props> = ({
                 const initSign =
                   template.initiativeModifier >= 0 ? `+${template.initiativeModifier}` : template.initiativeModifier;
 
+                const isDraggingThis =
+                  activeDrag?.source.kind === 'template' &&
+                  activeDrag.source.creature.id === template.id;
+
                 return (
                   <div
                     key={template.id}
-                    className="bg-slate-900/80 border border-slate-800 hover:border-slate-700/80 rounded-2xl p-3.5 sm:p-5 flex flex-col justify-between shadow-lg hover:shadow-xl transition group"
+                    onPointerDown={(e) =>
+                      handleCardPointerDown(e, { kind: 'template', creature: template })
+                    }
+                    className={`bg-slate-900/80 border rounded-2xl p-3.5 sm:p-5 flex flex-col justify-between shadow-lg hover:shadow-xl transition group ${
+                      isDraggingThis
+                        ? 'opacity-35 scale-[0.97] border-dashed border-amber-500/70'
+                        : canBuildEncounter
+                        ? 'border-slate-800 hover:border-amber-500/40 cursor-grab active:cursor-grabbing'
+                        : 'border-slate-800 hover:border-slate-700/80'
+                    }`}
                   >
                     <div>
                       {/* Card Header */}
@@ -781,20 +1019,60 @@ export const TemplatesView: React.FC<Props> = ({
 
                     {/* Bottom Card Actions */}
                     <div className="pt-2.5 mt-auto border-t border-slate-800/80 flex items-center justify-between gap-2">
-                      <span className="text-[11px] text-slate-500 truncate">
-                        {template.tags[0] || 'Существо'}
-                      </span>
-                      {canAddToCombat && (
-                        <button
-                          type="button"
-                          onClick={() => handleAddSavedCreatureToCombat(template)}
-                          className="px-3 py-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
-                          title="Добавить это существо в текущий бой"
-                        >
-                          <Swords className="w-3.5 h-3.5" />
-                          + В бой
-                        </button>
-                      )}
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        {canBuildEncounter && (
+                          <span
+                            role="button"
+                            tabIndex={-1}
+                            style={{ touchAction: 'none' }}
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              handleCardPointerDown(
+                                e,
+                                { kind: 'template', creature: template },
+                                true
+                              );
+                            }}
+                            aria-label={`Перетащить в энкаунтер: ${template.name}`}
+                            title="Потяните, чтобы бросить карту в энкаунтер внизу"
+                            className="p-1 text-slate-500 hover:text-amber-400 cursor-grab active:cursor-grabbing rounded-md hover:bg-slate-800/80 transition shrink-0"
+                          >
+                            <GripVertical className="w-3.5 h-3.5" />
+                          </span>
+                        )}
+                        <span className="text-[11px] text-slate-500 truncate">
+                          {template.tags[0] || 'Существо'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {canBuildEncounter && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleDropSourceIntoEncounter({
+                                kind: 'template',
+                                creature: template,
+                              })
+                            }
+                            className="px-2.5 py-1.5 bg-amber-500/15 hover:bg-amber-500 text-amber-300 hover:text-slate-950 border border-amber-500/40 rounded-xl text-xs font-bold transition flex items-center gap-1 shadow-sm"
+                            title="Добавить в энкаунтер (или перетащите карточку вниз)"
+                          >
+                            <Scroll className="w-3.5 h-3.5" />
+                            <span>+ Сцена</span>
+                          </button>
+                        )}
+                        {canAddToCombat && (
+                          <button
+                            type="button"
+                            onClick={() => handleAddSavedCreatureToCombat(template)}
+                            className="px-3 py-1.5 bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
+                            title="Добавить это существо в текущий бой"
+                          >
+                            <Swords className="w-3.5 h-3.5" />
+                            + В бой
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );
@@ -1121,10 +1399,23 @@ export const TemplatesView: React.FC<Props> = ({
                     ? `+${monster.initiativeModifier}`
                     : monster.initiativeModifier;
 
+                const isDraggingThis =
+                  activeDrag?.source.kind === 'catalog' &&
+                  activeDrag.source.creature.id === monster.id;
+
                 return (
                   <div
                     key={monster.id}
-                    className="bg-slate-900/80 border border-slate-800 hover:border-slate-700/80 rounded-2xl p-3.5 sm:p-5 flex flex-col justify-between shadow-lg hover:shadow-xl transition group"
+                    onPointerDown={(e) =>
+                      handleCardPointerDown(e, { kind: 'catalog', creature: monster })
+                    }
+                    className={`bg-slate-900/80 border rounded-2xl p-3.5 sm:p-5 flex flex-col justify-between shadow-lg hover:shadow-xl transition group ${
+                      isDraggingThis
+                        ? 'opacity-35 scale-[0.97] border-dashed border-amber-500/70'
+                        : canBuildEncounter
+                        ? 'border-slate-800 hover:border-amber-500/40 cursor-grab active:cursor-grabbing'
+                        : 'border-slate-800 hover:border-slate-700/80'
+                    }`}
                   >
                     <div>
                       {/* Card Header */}
@@ -1248,6 +1539,27 @@ export const TemplatesView: React.FC<Props> = ({
 
                     {/* Card Actions Bottom */}
                     <div className="pt-2 border-t border-slate-800/80 flex items-center gap-1.5 sm:gap-2">
+                      {canBuildEncounter && (
+                        <span
+                          role="button"
+                          tabIndex={-1}
+                          style={{ touchAction: 'none' }}
+                          onPointerDown={(e) => {
+                            e.stopPropagation();
+                            handleCardPointerDown(
+                              e,
+                              { kind: 'catalog', creature: monster },
+                              true
+                            );
+                          }}
+                          aria-label={`Перетащить в энкаунтер: ${monster.name}`}
+                          title="Потяните, чтобы бросить карту в энкаунтер внизу"
+                          className="p-1.5 text-slate-500 hover:text-amber-400 cursor-grab active:cursor-grabbing rounded-lg hover:bg-slate-800/80 transition shrink-0"
+                        >
+                          <GripVertical className="w-3.5 h-3.5" />
+                        </span>
+                      )}
+
                       <button
                         onClick={() => handleOpenInspect(monster)}
                         className="px-2.5 sm:px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-xl text-xs font-semibold transition flex items-center gap-1"
@@ -1256,6 +1568,23 @@ export const TemplatesView: React.FC<Props> = ({
                         <Info className="w-3.5 h-3.5" />
                         <span className="hidden sm:inline">Инфо</span>
                       </button>
+
+                      {canBuildEncounter && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleDropSourceIntoEncounter({
+                              kind: 'catalog',
+                              creature: monster,
+                            })
+                          }
+                          className="px-2.5 py-2 bg-amber-500/15 hover:bg-amber-500 text-amber-300 hover:text-slate-950 border border-amber-500/40 rounded-xl text-xs font-bold transition flex items-center gap-1 shadow-sm whitespace-nowrap"
+                          title="Добавить в энкаунтер (или перетащите карточку вниз)"
+                        >
+                          <Scroll className="w-3.5 h-3.5" />
+                          <span className="hidden min-[420px]:inline">+ Сцена</span>
+                        </button>
+                      )}
 
                       {canAddToCombat && (
                         <button
@@ -1353,6 +1682,28 @@ export const TemplatesView: React.FC<Props> = ({
         diceSystem={diceSystem}
         onConfirm={handleConfirmAddToCombat}
       />
+
+      {/* 5. Hearthstone-style Drag-to-Encounter Tabletop Dock & FX */}
+      {canBuildEncounter && (
+        <>
+          <EncounterDropDock
+            dropZoneRef={dropZoneRef}
+            encounters={encounters}
+            selectedEncounterId={selectedEncounter?.id || ''}
+            onSelectEncounter={setSelectedEncounterId}
+            onCreateEncounter={handleCreateQuickEncounter}
+            onUpdateMonsterCount={handleUpdateDockMonsterCount}
+            onStartCombat={onStartEncounterCombat}
+            onNavigateToEncounters={onNavigateToEncounters}
+            isExpanded={isDockExpanded}
+            onToggleExpanded={() => setIsDockExpanded((prev) => !prev)}
+            activeDrag={activeDrag}
+            slammedMonster={slammedMonster}
+          />
+          <HearthstoneDragCard drag={activeDrag} />
+          <DropImpactBurst impacts={impacts} />
+        </>
+      )}
     </div>
   );
 };
